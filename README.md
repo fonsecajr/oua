@@ -16,11 +16,13 @@ Click the placeholder anytime — in Finder, Spotlight, or the Dock — and OUA 
 - **Auto-Offload Rules (`1d` / `7d` / `30d` / `90d`):** Enable **Daily Auto** right inside the app to offload eligible idle apps automatically.
 - **Single-Prompt Batch Queue:** Offload multiple apps in one click — even Mac App Store apps require at most one Touch ID / password prompt per batch.
 - **Automatic Post-Archive Cleanup:** Clears safe recreatable caches and triggers `brctl evict` to reclaim SSD space right away.
-- **100% Native SwiftUI:** Zero Electron bloat, ~1 MB total bundle size, Apple Silicon native (`arm64`, macOS 14+).
+- **100% Native SwiftUI:** Zero Electron bloat, ~1 MB total bundle size, built & tested exclusively on Apple Silicon (M-series, `arm64`, macOS 14+).
 
 ---
 
 ## Download & Install
+
+> **Compatibility:** Built and tested exclusively on **Apple Silicon Macs (M-series)** running **macOS 14+** with **iCloud Drive** enabled. The prebuilt v1.0.0 `.dmg` is `arm64` only (Intel Macs are not supported yet).
 
 1. Download **`OUA-1.0.0.dmg`** from the [Latest GitHub Release](https://github.com/fonsecajr/oua/releases/latest).
 2. Open the DMG and drag **`OUA.app`** into **`Applications`**.

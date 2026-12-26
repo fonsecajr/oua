@@ -7,8 +7,8 @@
   <meta name="description" content="Bring iOS's Offload Unused Apps to your Mac, powered by iCloud Drive. Reclaim tens of gigabytes on 256 GB MacBooks with clickable placeholders." />
   <meta property="og:title" content="OUA — Offload Unused Apps for macOS" />
   <meta property="og:description" content="Archive heavy unused Mac apps to iCloud Drive, keep clickable placeholders in /Applications, and restore on demand with one click." />
-  <meta property="og:image" content="/assets/oua-icon.png" />
-  <link rel="icon" type="image/png" href="/assets/oua-icon.png" />
+  <meta property="og:image" content="/assets/oua-icon.jpg" />
+  <link rel="icon" type="image/png" href="/assets/oua-icon.jpg" />
   <style>
     :root {
       --bg: #f8f9fc;
@@ -553,7 +553,7 @@
   <div class="container">
     <nav>
       <a class="brand" href="#">
-        <img class="brand-icon" src="/assets/oua-icon.png" alt="OUA icon" />
+        <img class="brand-icon" src="/assets/oua-icon.jpg" alt="OUA icon" />
         <span class="brand-name">OUA</span>
       </a>
       <div class="nav-links">
@@ -567,10 +567,10 @@
 
     <header class="hero">
       <div class="hero-icon-wrap">
-        <img class="hero-icon" src="/assets/oua-icon.png" alt="OUA — Offload Unused Apps" />
+        <img class="hero-icon" src="/assets/oua-icon.jpg" alt="OUA — Offload Unused Apps" />
       </div>
       <div>
-        <span class="pill">macOS 14+ &bull; Apple Silicon &bull; Free &amp; Open Source</span>
+        <span class="pill">macOS 14+ &bull; Free &amp; Open Source</span>
       </div>
       <h1><em>OUA</em> — Offload Unused Apps,<br />finally on macOS.</h1>
       <p class="subtitle">
@@ -735,6 +735,10 @@
           <p>This v1.0.0 open-source release is currently ad-hoc signed rather than Apple Developer notarized. Clearing the download quarantine flag once lets macOS open it normally. You can also inspect and compile the full source yourself in 10 seconds.</p>
         </details>
         <details>
+          <summary>Which Macs are supported? Does it run on Intel Macs?</summary>
+          <p><strong>OUA v1.0.0</strong> is built and tested exclusively on <strong>Apple Silicon Macs (M-series)</strong> running <strong>macOS 14+</strong> with iCloud Drive enabled. The prebuilt <code>.dmg</code> is native <code>arm64</code> only, so Intel Macs are not supported in v1.0.0.</p>
+        </details>
+        <details>
           <summary>Does it work with Mac App Store apps like iMovie and GarageBand?</summary>
           <p>Yes! OUA archives with <code>ditto --sequesterRsrc</code> to preserve Apple code signatures and asks for Touch ID / administrator permission once when replacing root-owned App Store bundles.</p>
         </details>
@@ -743,7 +747,7 @@
 
     <footer>
       <p>
-        <strong><em>OUA</em> — Offload Unused Apps</strong> &bull; Built with SwiftUI for macOS 14+ (Apple Silicon) &bull;
+        <strong><em>OUA</em> — Offload Unused Apps</strong> &bull; Built &amp; tested on Apple Silicon (M-series) &bull; macOS 14+ &bull; Free &amp; Open Source &bull;
         <a href="https://github.com/fonsecajr/oua" target="_blank" rel="noopener">GitHub</a> &bull;
         <a href="https://github.com/fonsecajr/oua/releases/latest" target="_blank" rel="noopener">Releases</a> &bull; MIT License
       </p>
