@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OUA — Offload Unused Apps for macOS</title>
+  <meta name="description" content="Bring iOS's Offload Unused Apps to your Mac, powered by iCloud Drive. Reclaim tens of gigabytes on 256 GB MacBooks with clickable placeholders." />
+  <meta property="og:title" content="OUA — Offload Unused Apps for macOS" />
+  <meta property="og:description" content="Archive heavy unused Mac apps to iCloud Drive, keep clickable placeholders in /Applications, and restore on demand with one click." />
+  <meta property="og:image" content="/assets/oua-icon.png" />
+  <link rel="icon" type="image/png" href="/assets/oua-icon.png" />
+  <style>
+    :root {
+      --bg: #f8f9fc;
+      --surface: #ffffff;
+      --text: #111318;
+      --muted: #5c6370;
+      --border: rgba(17, 19, 24, 0.08);
+      --accent: #0071e3;
+      --accent-hover: #0077ed;
+      --green: #18a957;
+      --orange: #e67e22;
+      --blue: #0071e3;
+      --shadow-sm: 0 2px 10px rgba(17, 19, 24, 0.05);
+      --shadow-lg: 0 28px 70px rgba(17, 19, 24, 0.12), 0 6px 18px rgba(17, 19, 24, 0.06);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(1200px 600px at 50% -120px, #e8f1ff 0%, var(--bg) 62%);
+      color: var(--text);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .container {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Nav */
+    nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 20px 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      text-decoration: none;
+      color: var(--text);
+    }
+
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      object-fit: cover;
+      background: #fff;
+      border: 1px solid rgba(0,0,0,0.08);
+      box-shadow: 0 3px 10px rgba(0,0,0,0.10);
+    }
+
+    .brand-name {
+      font-family: "Avenir Next", -apple-system, BlinkMacSystemFont, sans-serif;
+      font-weight: 800;
+      font-style: italic;
+      font-size: 20px;
+      letter-spacing: 0.4px;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 14px;
+      font-weight: 500;
+    }
+
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      transition: color 0.15s;
+    }
+
+    .nav-links a:hover { color: var(--text); }
+
+    .nav-cta {
+      background: var(--text);
+      color: #fff !important;
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+
+    .nav-cta:hover { opacity: 0.88; }
+
+    /* Hero */
+    .hero {
+      text-align: center;
+      padding: 52px 0 36px;
+    }
+
+    .hero-icon-wrap {
+      display: inline-flex;
+      margin-bottom: 24px;
+    }
+
+    .hero-icon {
+      width: 116px;
+      height: 116px;
+      border-radius: 26px;
+      object-fit: cover;
+      background: #fff;
+      border: 1px solid rgba(0, 0, 0, 0.08);
+      box-shadow: 0 22px 46px rgba(17, 19, 24, 0.14), 0 4px 12px rgba(17, 19, 24, 0.06);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--accent);
+      background: rgba(0, 113, 227, 0.09);
+      padding: 6px 14px;
+      border-radius: 999px;
+      margin-bottom: 18px;
+    }
+
+    h1 {
+      font-size: clamp(36px, 6vw, 58px);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.07;
+      margin-bottom: 18px;
+    }
+
+    h1 em {
+      font-family: "Avenir Next", -apple-system, sans-serif;
+      font-weight: 800;
+      font-style: italic;
+      background: linear-gradient(135deg, #0071e3 0%, #5856d6 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .subtitle {
+      max-width: 640px;
+      margin: 0 auto 30px;
+      font-size: 18px;
+      color: var(--muted);
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      background: var(--accent);
+      color: #fff;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 15.5px;
+      padding: 13px 26px;
+      border-radius: 999px;
+      box-shadow: 0 10px 24px rgba(0, 113, 227, 0.28);
+      transition: transform 0.15s, background 0.15s;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface);
+      color: var(--text);
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 15.5px;
+      padding: 13px 24px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+      transition: transform 0.15s, border-color 0.15s;
+    }
+
+    .btn-secondary:hover {
+      border-color: rgba(17, 19, 24, 0.22);
+      transform: translateY(-1px);
+    }
+
+    .install-note {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12.5px;
+      color: var(--muted);
+      background: rgba(255, 255, 255, 0.78);
+      border: 1px solid var(--border);
+      padding: 7px 14px;
+      border-radius: 10px;
+      margin-top: 6px;
+    }
+
+    .install-note code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--text);
+      font-size: 12px;
+      background: rgba(17, 19, 24, 0.05);
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+
+    .copy-btn {
+      border: none;
+      background: transparent;
+      color: var(--accent);
+      font-weight: 600;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    /* macOS Window Preview */
+    .window-wrap {
+      margin: 44px auto 68px;
+      max-width: 860px;
+      background: #f5f5f7;
+      border-radius: 16px;
+      border: 1px solid rgba(0, 0, 0, 0.11);
+      box-shadow: var(--shadow-lg);
+      overflow: hidden;
+      text-align: left;
+    }
+
+    .titlebar {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      height: 38px;
+      background: linear-gradient(180deg, #f9f9fb 0%, #efeff2 100%);
+      border-bottom: 1px solid rgba(0,0,0,0.08);
+      font-size: 13px;
+      font-weight: 600;
+      color: #3a3d45;
+    }
+
+    .traffic-lights {
+      position: absolute;
+      left: 14px;
+      display: flex;
+      gap: 8px;
+    }
+
+    .dot { width: 12px; height: 12px; border-radius: 50%; }
+    .dot.red { background: #ff5f57; }
+    .dot.yellow { background: #febc2e; }
+    .dot.green { background: #28c840; }
+
+    .win-header {
+      padding: 16px 20px 14px;
+      background: #f6f6f8;
+      border-bottom: 1px solid rgba(0,0,0,0.07);
+    }
+
+    .win-top {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .win-brand {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .win-brand strong {
+      font-family: "Avenir Next", -apple-system, sans-serif;
+      font-size: 24px;
+      font-weight: 800;
+      font-style: italic;
+    }
+
+    .win-brand span {
+      font-family: "Avenir Next", -apple-system, sans-serif;
+      font-size: 13px;
+      font-style: italic;
+      color: var(--muted);
+    }
+
+    .badges {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .stat-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .stat-pill.orange { background: rgba(230, 126, 34, 0.14); color: #b75d0f; }
+    .stat-pill.blue { background: rgba(0, 113, 227, 0.12); color: #005bb8; }
+    .stat-pill.green { background: rgba(24, 169, 87, 0.14); color: #117a3f; }
+
+    .win-controls {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .fake-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 13px;
+      border-radius: 7px;
+    }
+
+    .seg-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .seg {
+      display: inline-flex;
+      background: rgba(0,0,0,0.06);
+      padding: 2px;
+      border-radius: 7px;
+    }
+
+    .seg span {
+      padding: 3px 9px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #444;
+    }
+
+    .seg span.active {
+      background: #fff;
+      color: var(--text);
+      box-shadow: 0 1px 3px rgba(0,0,0,0.12);
+    }
+
+    .win-list {
+      background: #fff;
+    }
+
+    .app-row {
+      display: grid;
+      grid-template-columns: 36px 1fr auto auto auto;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 20px;
+      border-bottom: 1px solid rgba(0,0,0,0.05);
+      font-size: 14px;
+    }
+
+    .app-row:nth-child(even) { background: #fafbfd; }
+
+    .mini-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      font-weight: 700;
+      color: #fff;
+      position: relative;
+    }
+
+    .cloud-dot {
+      position: absolute;
+      right: -3px;
+      bottom: -3px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: #fff;
+      font-size: 9px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1.5px solid #fff;
+    }
+
+    .row-name { font-weight: 600; display: flex; align-items: center; gap: 7px; }
+    .sys-tag { font-size: 10.5px; font-weight: 600; background: #eceef2; color: #5c6370; padding: 2px 6px; border-radius: 999px; }
+    .row-size { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    .row-action {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 12px;
+      border-radius: 6px;
+      border: 1px solid rgba(0,0,0,0.12);
+      background: #fff;
+      color: var(--text);
+    }
+
+    /* Sections */
+    section { padding: 48px 0; }
+
+    h2 {
+      text-align: center;
+      font-size: 32px;
+      letter-spacing: -0.02em;
+      margin-bottom: 12px;
+    }
+
+    .section-sub {
+      text-align: center;
+      color: var(--muted);
+      max-width: 580px;
+      margin: 0 auto 38px;
+      font-size: 16px;
+    }
+
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 20px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .step-num {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: rgba(0, 113, 227, 0.1);
+      color: var(--accent);
+      font-weight: 700;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 14px;
+    }
+
+    .card h3 {
+      font-size: 17px;
+      margin-bottom: 8px;
+      letter-spacing: -0.01em;
+    }
+
+    .card p {
+      font-size: 14.5px;
+      color: var(--muted);
+    }
+
+    .features {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 18px;
+    }
+
+    .faq {
+      max-width: 740px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .faq details {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 22px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .faq summary {
+      font-weight: 600;
+      font-size: 15.5px;
+      cursor: pointer;
+    }
+
+    .faq details p {
+      margin-top: 10px;
+      font-size: 14.5px;
+      color: var(--muted);
+    }
+
+    footer {
+      text-align: center;
+      padding: 42px 0 56px;
+      color: var(--muted);
+      font-size: 13.5px;
+      border-top: 1px solid var(--border);
+      margin-top: 32px;
+    }
+
+    footer a { color: var(--text); text-decoration: none; font-weight: 600; }
+    footer a:hover { text-decoration: underline; }
+
+    @media (max-width: 640px) {
+      .app-row { grid-template-columns: 32px 1fr auto; }
+      .row-size, .row-action { display: none; }
+      .nav-links a:not(.nav-cta) { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <nav>
+      <a class="brand" href="#">
+        <img class="brand-icon" src="/assets/oua-icon.png" alt="OUA icon" />
+        <span class="brand-name">OUA</span>
+      </a>
+      <div class="nav-links">
+        <a href="#how-it-works">How it works</a>
+        <a href="#features">Features</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/fonsecajr/oua" target="_blank" rel="noopener">GitHub</a>
+        <a class="nav-cta" href="https://github.com/fonsecajr/oua/releases/latest/download/OUA-1.0.0.dmg">Download</a>
+      </div>
+    </nav>
+
+    <header class="hero">
+      <div class="hero-icon-wrap">
+        <img class="hero-icon" src="/assets/oua-icon.png" alt="OUA — Offload Unused Apps" />
+      </div>
+      <div>
+        <span class="pill">macOS 14+ &bull; Apple Silicon &bull; Free &amp; Open Source</span>
+      </div>
+      <h1><em>OUA</em> — Offload Unused Apps,<br />finally on macOS.</h1>
+      <p class="subtitle">
+        iOS has offloaded unused apps for years. Now your 256 GB Mac gets it too.
+        Archive heavy apps to iCloud Drive, keep clickable placeholders in <code>/Applications</code>, and restore in one click.
+      </p>
+      <div class="cta-row">
+        <a class="btn-primary" href="https://github.com/fonsecajr/oua/releases/latest/download/OUA-1.0.0.dmg">
+          Download OUA 1.0.0 (.dmg)
+        </a>
+        <a class="btn-secondary" href="https://github.com/fonsecajr/oua" target="_blank" rel="noopener">
+          View Source on GitHub
+        </a>
+      </div>
+      <div class="install-note">
+        <span>Open-source build (unsigned): after dragging to Applications, run</span>
+        <code id="xattr-cmd">xattr -cr /Applications/OUA.app</code>
+        <button class="copy-btn" onclick="copyCmd(this)">Copy</button>
+      </div>
+    </header>
+
+    <!-- Native macOS Window Preview -->
+    <div class="window-wrap" aria-label="OUA app interface preview">
+      <div class="titlebar">
+        <div class="traffic-lights">
+          <span class="dot red"></span>
+          <span class="dot yellow"></span>
+          <span class="dot green"></span>
+        </div>
+        OUA — Offload Unused Apps
+      </div>
+      <div class="win-header">
+        <div class="win-top">
+          <div class="win-brand">
+            <strong>OUA</strong>
+            <span>Offload Unused Apps</span>
+          </div>
+          <div class="badges">
+            <span class="stat-pill orange">Eligible: 2</span>
+            <span class="stat-pill blue">In iCloud: 18</span>
+            <span class="stat-pill green">Protected: 52</span>
+          </div>
+        </div>
+        <div class="win-controls">
+          <span class="fake-btn">&#9729; Archive Now (2)</span>
+          <div class="seg-group">
+            <span>Daily Auto: ON &bull; After:</span>
+            <div class="seg">
+              <span>1d</span>
+              <span>7d</span>
+              <span>30d</span>
+              <span class="active">90d</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="win-list">
+        <div class="app-row">
+          <div class="mini-icon" style="background: linear-gradient(135deg,#7c3aed,#a855f7);">iM<span class="cloud-dot">&darr;</span></div>
+          <div class="row-name">iMovie</div>
+          <div class="row-size">3.8 GB</div>
+          <span class="stat-pill blue">In iCloud</span>
+          <span class="row-action">Restore</span>
+        </div>
+        <div class="app-row">
+          <div class="mini-icon" style="background: linear-gradient(135deg,#10b981,#059669);">Af<span class="cloud-dot">&darr;</span></div>
+          <div class="row-name">Affinity</div>
+          <div class="row-size">3.5 GB</div>
+          <span class="stat-pill blue">In iCloud</span>
+          <span class="row-action">Restore</span>
+        </div>
+        <div class="app-row">
+          <div class="mini-icon" style="background: linear-gradient(135deg,#f97316,#ea580c);">GB<span class="cloud-dot">&darr;</span></div>
+          <div class="row-name">GarageBand</div>
+          <div class="row-size">1.1 GB</div>
+          <span class="stat-pill blue">In iCloud</span>
+          <span class="row-action">Restore</span>
+        </div>
+        <div class="app-row">
+          <div class="mini-icon" style="background: linear-gradient(135deg,#ef4444,#dc2626);">Xm</div>
+          <div class="row-name">Xmind</div>
+          <div class="row-size">688 MB</div>
+          <span class="stat-pill orange">Eligible</span>
+          <span class="row-action">Archive</span>
+        </div>
+        <div class="app-row">
+          <div class="mini-icon" style="background: linear-gradient(135deg,#0ea5e9,#2563eb);">S</div>
+          <div class="row-name">Safari <span class="sys-tag">System</span></div>
+          <div class="row-size">36 MB</div>
+          <span class="stat-pill green">Protected</span>
+          <span class="row-size" title="Always protected">&#128274;</span>
+        </div>
+      </div>
+    </div>
+
+    <section id="how-it-works">
+      <h2>How it works</h2>
+      <p class="section-sub">Reclaim gigabytes on your internal SSD without ever losing track of your installed apps.</p>
+      <div class="steps">
+        <div class="card">
+          <div class="step-num">1</div>
+          <h3>Choose eligible apps</h3>
+          <p>System apps, Utilities, Safari, and OUA are always locked and protected. Toggle on only the heavy apps you want eligible to offload.</p>
+        </div>
+        <div class="card">
+          <div class="step-num">2</div>
+          <h3>Offload to iCloud Drive</h3>
+          <p>OUA archives each bundle with Apple's <code>ditto</code> (preserving code signatures), evicts the local copy, and leaves a &lt; 200 KB clickable placeholder with the original icon.</p>
+        </div>
+        <div class="card">
+          <div class="step-num">3</div>
+          <h3>Click to restore anytime</h3>
+          <p>Launch the placeholder from Finder, Spotlight, or Dock. OUA downloads it from iCloud Drive, restores it in place, and opens it automatically.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="features">
+      <h2>Built the native macOS way</h2>
+      <p class="section-sub">No Electron, no background bloat, no subscription — just clean SwiftUI and Apple's built-in tools.</p>
+      <div class="features">
+        <div class="card">
+          <h3>System Apps Locked by Default</h3>
+          <p>Built-in macOS apps and Utilities are automatically protected so you can never break your system by mistake.</p>
+        </div>
+        <div class="card">
+          <h3>Your Data Stays Intact</h3>
+          <p>Only the heavy <code>.app</code> bundle moves to iCloud. Preferences, logins, and workspaces in <code>Application Support</code> remain untouched.</p>
+        </div>
+        <div class="card">
+          <h3>Flexible Auto-Offload Rules</h3>
+          <p>Pick <strong>1d, 7d, 30d, or 90d</strong> of inactivity and toggle <strong>Daily Auto</strong> right inside the app to offload idle apps automatically.</p>
+        </div>
+        <div class="card">
+          <h3>Single-Prompt Batch Queue</h3>
+          <p>Archive multiple apps in one click. Even Mac App Store apps share a single Touch ID / password prompt per batch.</p>
+        </div>
+        <div class="card">
+          <h3>Running App Detection</h3>
+          <p>OUA detects open apps in real time and prompts you to quit or skip them safely before archiving.</p>
+        </div>
+        <div class="card">
+          <h3>Ultra-Light &amp; Open Source</h3>
+          <p>Native SwiftUI binary under 2 MB, MIT licensed, auditable source code on GitHub, and zero telemetry.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq">
+      <h2>Frequently Asked Questions</h2>
+      <div class="faq">
+        <details>
+          <summary>Does OUA delete my app settings, projects, or logins?</summary>
+          <p>No. OUA only archives the <code>.app</code> bundle inside <code>/Applications</code> and clears safe recreatable caches. Your settings, databases, and logins in <code>~/Library/Application Support</code> and <code>Preferences</code> stay untouched.</p>
+        </details>
+        <details>
+          <summary>Where are my archived apps stored?</summary>
+          <p>Inside your own iCloud Drive at <code>iCloud Drive/OUA/&lt;Your Mac Name&gt;/APP/</code>. Nothing is uploaded to any third-party server — it uses your Apple iCloud storage directly.</p>
+        </details>
+        <details>
+          <summary>Why do I need to run <code>xattr -cr /Applications/OUA.app</code> once?</summary>
+          <p>This v1.0.0 open-source release is currently ad-hoc signed rather than Apple Developer notarized. Clearing the download quarantine flag once lets macOS open it normally. You can also inspect and compile the full source yourself in 10 seconds.</p>
+        </details>
+        <details>
+          <summary>Does it work with Mac App Store apps like iMovie and GarageBand?</summary>
+          <p>Yes! OUA archives with <code>ditto --sequesterRsrc</code> to preserve Apple code signatures and asks for Touch ID / administrator permission once when replacing root-owned App Store bundles.</p>
+        </details>
+      </div>
+    </section>
+
+    <footer>
+      <p>
+        <strong><em>OUA</em> — Offload Unused Apps</strong> &bull; Built with SwiftUI for macOS 14+ (Apple Silicon) &bull;
+        <a href="https://github.com/fonsecajr/oua" target="_blank" rel="noopener">GitHub</a> &bull;
+        <a href="https://github.com/fonsecajr/oua/releases/latest" target="_blank" rel="noopener">Releases</a> &bull; MIT License
+      </p>
+    </footer>
+  </div>
+
+  <script>
+    function copyCmd(btn) {
+      const text = document.getElementById('xattr-cmd').textContent;
+      navigator.clipboard.writeText(text).then(() => {
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = 'Copy'; }, 1800);
+      });
+    }
+  </script>
+</body>
+</html>

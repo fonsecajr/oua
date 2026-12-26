@@ -1,0 +1,5 @@
+.DS_Store
+dist/
+*.dmg
+*.sha256
+.vercel/
