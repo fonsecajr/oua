@@ -27,19 +27,24 @@ guard let cloudImage = NSImage(contentsOfFile: cloudPath) else {
     exit(1)
 }
 
-let lowerInput = inputPath.lowercased()
+let fm = FileManager.default
+var isDir: ObjCBool = false
+let exists = fm.fileExists(atPath: inputPath, isDirectory: &isDir)
+guard exists else {
+    fputs("Error: input path does not exist: \(inputPath)\n", stderr)
+    exit(1)
+}
+
 let origIcon: NSImage
-if lowerInput.hasSuffix(".icns") || lowerInput.hasSuffix(".png") || lowerInput.hasSuffix(".jpg") || lowerInput.hasSuffix(".jpeg") {
+if !isDir.boolValue {
     guard let loaded = NSImage(contentsOfFile: inputPath) else {
-        fputs("Error: could not load image at \(inputPath)\n", stderr)
+        fputs("Error: could not load image file at \(inputPath)\n", stderr)
         exit(1)
     }
     origIcon = loaded
 } else {
     origIcon = NSWorkspace.shared.icon(forFile: inputPath)
 }
-
-let fm = FileManager.default
 let tmpBase = fm.temporaryDirectory.appendingPathComponent("oua-iconset-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)")
 let iconsetDir = tmpBase.appendingPathComponent("PlaceholderIcon.iconset")
 

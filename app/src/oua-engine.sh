@@ -841,7 +841,9 @@ cmd_refresh_icons() {
     fi
 
     local src_icon=""
-    if [[ -f "$res_dir/OriginalIcon.icns.bak" ]]; then
+    if [[ -f "$res_dir/OriginalIcon.orig.icns" ]]; then
+      src_icon="$res_dir/OriginalIcon.orig.icns"
+    elif [[ -f "$res_dir/OriginalIcon.icns.bak" ]]; then
       src_icon="$res_dir/OriginalIcon.icns.bak"
     else
       local plist_icon
