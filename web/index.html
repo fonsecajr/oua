@@ -561,7 +561,7 @@
         <a href="#features">Features</a>
         <a href="#faq">FAQ</a>
         <a href="https://github.com/fonsecajr/oua" target="_blank" rel="noopener">GitHub</a>
-        <a class="nav-cta" href="https://github.com/fonsecajr/oua/releases/latest/download/OUA-1.0.0.dmg">Download</a>
+        <a class="nav-cta" href="https://github.com/fonsecajr/oua/releases/latest/download/OUA-1.1.0.dmg">Download</a>
       </div>
     </nav>
 
@@ -570,7 +570,7 @@
         <img class="hero-icon" src="/assets/oua-icon.jpg" alt="OUA — Offload Unused Apps" />
       </div>
       <div>
-        <span class="pill">macOS 14+ &bull; Free &amp; Open Source</span>
+        <span class="pill">v1.1 &bull; macOS 14+ &bull; Free &amp; Open Source</span>
       </div>
       <h1><em>OUA</em> — Offload Unused Apps,<br />finally on macOS.</h1>
       <p class="subtitle">
@@ -578,8 +578,8 @@
         Archive heavy apps to iCloud Drive, keep clickable placeholders in <code>/Applications</code>, and restore in one click.
       </p>
       <div class="cta-row">
-        <a class="btn-primary" href="https://github.com/fonsecajr/oua/releases/latest/download/OUA-1.0.0.dmg">
-          Download OUA 1.0.0 (.dmg)
+        <a class="btn-primary" href="https://github.com/fonsecajr/oua/releases/latest/download/OUA-1.1.0.dmg">
+          Download OUA 1.1.0 (.dmg)
         </a>
         <a class="btn-secondary" href="https://github.com/fonsecajr/oua" target="_blank" rel="noopener">
           View Source on GitHub
@@ -678,7 +678,7 @@
         <div class="card">
           <div class="step-num">2</div>
           <h3>Offload to iCloud Drive</h3>
-          <p>OUA archives each bundle with Apple's <code>ditto</code> (preserving code signatures), evicts the local copy, and leaves a &lt; 200 KB clickable placeholder with the original icon.</p>
+          <p>OUA archives each bundle with Apple's <code>ditto</code> (preserving code signatures), evicts the local copy, and leaves a <strong>50%-opacity placeholder</strong> stamped with OUA's cloud + download badge.</p>
         </div>
         <div class="card">
           <div class="step-num">3</div>
@@ -713,6 +713,10 @@
           <p>OUA detects open apps in real time and prompts you to quit or skip them safely before archiving.</p>
         </div>
         <div class="card">
+          <h3>iOS-Style Cloud Placeholder Icons</h3>
+          <p>Offloaded apps render natively at <strong>50% opacity</strong> with OUA's photorealistic cloud &amp; download badge (<code>&darr;</code>) right in Finder, Spotlight, and the Dock.</p>
+        </div>
+        <div class="card">
           <h3>Ultra-Light &amp; Open Source</h3>
           <p>Native SwiftUI binary under 2 MB, MIT licensed, auditable source code on GitHub, and zero telemetry.</p>
         </div>
@@ -732,11 +736,11 @@
         </details>
         <details>
           <summary>Why do I need to run <code>xattr -cr /Applications/OUA.app</code> once?</summary>
-          <p>This v1.0.0 open-source release is currently ad-hoc signed rather than Apple Developer notarized. Clearing the download quarantine flag once lets macOS open it normally. You can also inspect and compile the full source yourself in 10 seconds.</p>
+          <p>This v1.1.0 open-source release is currently ad-hoc signed rather than Apple Developer notarized. Clearing the download quarantine flag once lets macOS open it normally. You can also inspect and compile the full source yourself in 10 seconds.</p>
         </details>
         <details>
           <summary>Which Macs are supported? Does it run on Intel Macs?</summary>
-          <p><strong>OUA v1.0.0</strong> is built and tested exclusively on <strong>Apple Silicon Macs (M-series)</strong> running <strong>macOS 14+</strong> with iCloud Drive enabled. The prebuilt <code>.dmg</code> is native <code>arm64</code> only, so Intel Macs are not supported in v1.0.0.</p>
+          <p><strong>OUA v1.1.0</strong> is built and tested exclusively on <strong>Apple Silicon Macs (M-series)</strong> running <strong>macOS 14+</strong> with iCloud Drive enabled. The prebuilt <code>.dmg</code> is native <code>arm64</code> only, so Intel Macs are not supported yet.</p>
         </details>
         <details>
           <summary>Does it work with Mac App Store apps like iMovie and GarageBand?</summary>

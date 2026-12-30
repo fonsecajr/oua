@@ -17,6 +17,9 @@ ELIGIBLE_LIST="$STATE_DIR/eligible-apps.txt"
 SETTINGS_FILE="$STATE_DIR/settings.env"
 PLIST_BUDDY="/usr/libexec/PlistBuddy"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+ENGINE_DIR="$(cd "$(dirname "$0")" && pwd)"
+ICON_MAKER="$ENGINE_DIR/oua-icon-maker"
+CLOUD_OVERLAY="$ENGINE_DIR/oua-cloud-overlay.png"
 
 mkdir -p "$STATE_DIR"
 touch "$REGISTRY" "$ELIGIBLE_LIST" "$SETTINGS_FILE"
@@ -260,7 +263,14 @@ build_placeholder_stub() {
   mkdir -p "$stub_dir/Contents/MacOS" "$stub_dir/Contents/Resources"
 
   local copied_icon=""
-  if [[ -n "$orig_icon_file" ]]; then
+  if [[ -x "$ICON_MAKER" && -f "$CLOUD_OVERLAY" ]]; then
+    if "$ICON_MAKER" "$orig_app" "$CLOUD_OVERLAY" "$stub_dir/Contents/Resources/PlaceholderIcon.icns" >/dev/null 2>&1; then
+      copied_icon="PlaceholderIcon.icns"
+      touch "$stub_dir/Contents/Resources/.oua-masked-v1"
+    fi
+  fi
+
+  if [[ -z "$copied_icon" && -n "$orig_icon_file" ]]; then
     local icon_candidate="$orig_app/Contents/Resources/$orig_icon_file"
     if [[ ! -f "$icon_candidate" && -f "${icon_candidate}.icns" ]]; then
       icon_candidate="${icon_candidate}.icns"
@@ -793,6 +803,109 @@ cmd_evict() {
   echo "Eviction requested for $count synced file(s)."
 }
 
+cmd_refresh_icons() {
+  local force=false
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --force) force=true; shift ;;
+      *) shift ;;
+    esac
+  done
+
+  if [[ ! -x "$ICON_MAKER" || ! -f "$CLOUD_OVERLAY" ]]; then
+    echo "Error: oua-icon-maker or oua-cloud-overlay.png not found in $ENGINE_DIR" >&2
+    return 1
+  fi
+
+  local stage
+  stage="$(mktemp -d /tmp/oua-icon-refresh.XXXXXX)"
+  _CLEANUP_FILES+=("$stage")
+
+  local updated=0
+  local skipped=0
+  local admin_cmds=""
+  local app_path
+
+  for app_path in /Applications/*.app; do
+    [[ -d "$app_path" ]] || continue
+    is_stub "$app_path" || continue
+
+    local app_name res_dir marker
+    app_name="$(basename "$app_path")"
+    res_dir="$app_path/Contents/Resources"
+    marker="$res_dir/.oua-masked-v1"
+
+    if [[ -f "$marker" && "$force" == false ]]; then
+      skipped=$((skipped + 1))
+      continue
+    fi
+
+    local src_icon=""
+    if [[ -f "$res_dir/OriginalIcon.icns.bak" ]]; then
+      src_icon="$res_dir/OriginalIcon.icns.bak"
+    else
+      local plist_icon
+      plist_icon="$(get_plist_val "$app_path/Contents/Info.plist" "CFBundleIconFile")"
+      if [[ -n "$plist_icon" ]]; then
+        local cand="$res_dir/$plist_icon"
+        [[ ! -f "$cand" && -f "${cand}.icns" ]] && cand="${cand}.icns"
+        [[ -f "$cand" ]] && src_icon="$cand"
+      fi
+      if [[ -z "$src_icon" ]]; then
+        src_icon="$(find "$res_dir" -maxdepth 1 -name "*.icns" ! -name "PlaceholderIcon.icns" -type f 2>/dev/null | head -n 1 || true)"
+      fi
+      [[ -z "$src_icon" ]] && src_icon="$app_path"
+    fi
+
+    local out_icns="$stage/$(sanitize_id "$app_name").icns"
+    if ! "$ICON_MAKER" "$src_icon" "$CLOUD_OVERLAY" "$out_icns" >/dev/null 2>&1; then
+      echo "Skipped (icon render failed): $app_name"
+      skipped=$((skipped + 1))
+      continue
+    fi
+
+    if [[ -w "$res_dir" && -w "$app_path/Contents/Info.plist" ]]; then
+      if [[ -f "$src_icon" && ! -f "$res_dir/OriginalIcon.icns.bak" ]]; then
+        cp "$src_icon" "$res_dir/OriginalIcon.icns.bak" 2>/dev/null || true
+      fi
+      cp "$out_icns" "$res_dir/PlaceholderIcon.icns"
+      "$PLIST_BUDDY" -c "Set :CFBundleIconFile PlaceholderIcon.icns" "$app_path/Contents/Info.plist" 2>/dev/null \
+        || "$PLIST_BUDDY" -c "Add :CFBundleIconFile string PlaceholderIcon.icns" "$app_path/Contents/Info.plist" 2>/dev/null || true
+      touch "$marker"
+      /usr/bin/codesign --force --sign - "$app_path" >/dev/null 2>&1 || true
+      touch "$app_path"
+      "$LSREGISTER" -f "$app_path" >/dev/null 2>&1 || true
+      updated=$((updated + 1))
+      echo "Updated placeholder icon: $app_name"
+    else
+      local q_app q_res q_icns q_src q_plist
+      q_app="$(printf '%q' "$app_path")"
+      q_res="$(printf '%q' "$res_dir")"
+      q_icns="$(printf '%q' "$out_icns")"
+      q_src="$(printf '%q' "$src_icon")"
+      q_plist="$(printf '%q' "$app_path/Contents/Info.plist")"
+      admin_cmds+="[ -f $q_src ] && [ ! -f $q_res/OriginalIcon.icns.bak ] && cp $q_src $q_res/OriginalIcon.icns.bak; "
+      admin_cmds+="cp $q_icns $q_res/PlaceholderIcon.icns && "
+      admin_cmds+="($PLIST_BUDDY -c 'Set :CFBundleIconFile PlaceholderIcon.icns' $q_plist 2>/dev/null || $PLIST_BUDDY -c 'Add :CFBundleIconFile string PlaceholderIcon.icns' $q_plist) && "
+      admin_cmds+="touch $q_res/.oua-masked-v1 && /usr/bin/codesign --force --sign - $q_app && touch $q_app; "
+      updated=$((updated + 1))
+      echo "Queued admin icon update: $app_name"
+    fi
+  done
+
+  if [[ -n "$admin_cmds" ]]; then
+    local escaped_cmd
+    escaped_cmd="${admin_cmds//\\/\\\\}"
+    escaped_cmd="${escaped_cmd//\"/\\\"}"
+    /usr/bin/osascript -e "do shell script \"$escaped_cmd\" with administrator privileges"
+    for app_path in /Applications/*.app; do
+      [[ -d "$app_path" ]] && is_stub "$app_path" && "$LSREGISTER" -f "$app_path" >/dev/null 2>&1 || true
+    done
+  fi
+
+  echo "Placeholder icons refreshed: $updated updated, $skipped skipped."
+}
+
 if [[ $# -lt 1 ]]; then
   usage
   exit 1
@@ -825,6 +938,9 @@ case "$CMD" in
     ;;
   evict)
     cmd_evict
+    ;;
+  refresh-icons)
+    cmd_refresh_icons "$@"
     ;;
   -h|--help)
     usage

@@ -11,7 +11,7 @@ APP_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$APP_ROOT/.." && pwd)"
 
 INSTALL_TO_APPS=false
-VERSION="1.0.0"
+VERSION="1.1.0"
 SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 
 while [[ $# -gt 0 ]]; do
@@ -32,8 +32,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 SRC="$APP_ROOT/src/OUA.swift"
+ICON_MAKER_SRC="$APP_ROOT/src/oua-icon-maker.swift"
 ENGINE="$APP_ROOT/src/oua-engine.sh"
 ICON_SOURCE="$APP_ROOT/assets/oua-icon-source.png"
+CLOUD_OVERLAY="$APP_ROOT/assets/oua-cloud-overlay.png"
 DIST_DIR="$REPO_ROOT/dist"
 OUT_APP="$DIST_DIR/OUA.app"
 
@@ -55,9 +57,18 @@ swiftc -O \
   "$SRC" \
   -o "$STAGING_APP/Contents/MacOS/OUA"
 
-echo "Embedding oua-engine.sh inside OUA.app/Contents/Resources/..."
+echo "Compiling oua-icon-maker.swift (arm64, macOS 14+)..."
+swiftc -O \
+  -target arm64-apple-macosx14.0 \
+  -framework Cocoa \
+  "$ICON_MAKER_SRC" \
+  -o "$STAGING_APP/Contents/Resources/oua-icon-maker"
+chmod +x "$STAGING_APP/Contents/Resources/oua-icon-maker"
+
+echo "Embedding oua-engine.sh & oua-cloud-overlay.png inside OUA.app/Contents/Resources/..."
 cp "$ENGINE" "$STAGING_APP/Contents/Resources/oua-engine.sh"
 chmod +x "$STAGING_APP/Contents/Resources/oua-engine.sh"
+cp "$CLOUD_OVERLAY" "$STAGING_APP/Contents/Resources/oua-cloud-overlay.png"
 
 echo "Building macOS AppIcon.icns..."
 ICONSET="$TMP_BUILD/AppIcon.iconset"

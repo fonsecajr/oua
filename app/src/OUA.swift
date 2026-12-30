@@ -770,14 +770,21 @@ struct AppIconView: View {
     let path: String?
     let isArchived: Bool
 
+    private var hasBakedCloudMask: Bool {
+        guard let path = path else { return false }
+        let marker = (path as NSString).appendingPathComponent("Contents/Resources/.oua-masked-v1")
+        return FileManager.default.fileExists(atPath: marker)
+    }
+
     var body: some View {
+        let baked = isArchived && hasBakedCloudMask
         ZStack(alignment: .bottomTrailing) {
             if let path = path {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: path))
                     .resizable()
                     .interpolation(.high)
                     .frame(width: 30, height: 30)
-                    .opacity(isArchived ? 0.65 : 1.0)
+                    .opacity((isArchived && !baked) ? 0.65 : 1.0)
             } else {
                 Image(systemName: "app.dashed")
                     .resizable()
@@ -787,7 +794,7 @@ struct AppIconView: View {
                     .frame(width: 30, height: 30)
             }
 
-            if isArchived {
+            if isArchived && !baked {
                 Image(systemName: "icloud.and.arrow.down.fill")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundColor(.white)
