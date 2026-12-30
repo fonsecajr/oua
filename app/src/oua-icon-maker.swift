@@ -99,30 +99,30 @@ for (px, filename) in sizes {
     let iconRect = NSRect(x: 0, y: 0, width: size, height: size)
     origIcon.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 0.50)
 
-    // 2. Draw OUA photorealistic cumulus cloud at bottom-right with soft legibility shadow
-    let targetW = size * 0.64
+    // 2. Draw OUA photorealistic cumulus cloud centered across the lower base (Option B)
+    let targetW = size * 0.84
     let targetH = targetW * cloudAspect
     let cloudRect = NSRect(
-        x: size - targetW - size * 0.02,
-        y: size * 0.06,
+        x: (size - targetW) / 2.0,
+        y: size * 0.05,
         width: targetW,
         height: targetH
     )
 
     NSGraphicsContext.saveGraphicsState()
     let cloudShadow = NSShadow()
-    cloudShadow.shadowColor = NSColor(calibratedWhite: 0, alpha: 0.42)
+    cloudShadow.shadowColor = NSColor(calibratedWhite: 0, alpha: 0.44)
     cloudShadow.shadowBlurRadius = max(1.0, size * 0.045)
     cloudShadow.shadowOffset = NSSize(width: 0, height: -size * 0.015)
     cloudShadow.set()
-    cloudImage.draw(in: cloudRect, from: .zero, operation: .sourceOver, fraction: 1.0)
+    cloudImage.draw(in: cloudRect, from: .zero, operation: .sourceOver, fraction: 0.98)
     NSGraphicsContext.restoreGraphicsState()
 
-    // 3. Draw crisp Apple-blue circular download badge (↓) tucked at bottom-right
+    // 3. Draw crisp Apple-blue circular download badge (↓) tucked at bottom-right (Option C badge)
     let pillD = size * 0.23
     let pillRect = NSRect(
-        x: size - pillD - size * 0.045,
-        y: size * 0.035,
+        x: size - pillD - size * 0.055,
+        y: size * 0.045,
         width: pillD,
         height: pillD
     )
