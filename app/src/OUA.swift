@@ -452,7 +452,7 @@ final class ArchiverStore: ObservableObject {
                 try documentWflow.write(to: contentsDir.appendingPathComponent("document.wflow"), atomically: true, encoding: .utf8)
                 refreshFinderServices()
                 finderQuickActionEnabled = true
-                statusMessage = "Finder Quick Action installed (Right-click app → Quick Actions → Offload with OUA)."
+                statusMessage = "Installed! Right-click an app in Finder → Quick Actions → Customize… → enable Offload with OUA."
             } catch {
                 finderQuickActionEnabled = false
                 statusMessage = "Failed to install Finder Quick Action: \(error.localizedDescription)"
@@ -1219,7 +1219,7 @@ struct ContentView: View {
                 }
                 .toggleStyle(.switch)
                 .controlSize(.mini)
-                .help("Adds 'Offload with OUA' to Finder's Right-click → Quick Actions menu for .app bundles")
+                .help("Installs 'Offload with OUA' Quick Action. Enable it once via Finder: Right-click app → Quick Actions → Customize…")
 
                 Spacer()
 

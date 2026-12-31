@@ -12,7 +12,7 @@ Click the placeholder anytime — in Finder, Spotlight, or the Dock — and OUA 
 
 - **System Apps Always Protected:** All macOS System apps, Utilities, Safari, and OUA itself are locked and never offloaded.
 - **Opt-In Control:** Every third-party app starts protected. Toggle **Eligible** only on the apps you want OUA to manage.
-- **Finder Quick Action (New in v1.2):** Flip **Finder Quick Action** ON inside OUA to right-click any app (or multiple apps) in Finder → **Quick Actions → Offload with OUA** without even opening the app.
+- **Finder Quick Action (New in v1.2):** Flip **Finder Quick Action** ON inside OUA, then in Finder right-click any `.app` → **Quick Actions → Customize…** and check **Offload with OUA** once. After that, right-click any app (or multiple apps) in `/Applications` → **Quick Actions → Offload with OUA** without even opening OUA.
 - **iOS-Style Placeholder Icons:** Offloaded apps appear in `/Applications`, Finder, Spotlight, and the Dock at **50% opacity** with **OUA's photorealistic cloud + blue download badge (`↓`)** — instantly recognizable at a glance. Click to restore & launch automatically.
 - **Auto-Offload Rules (`1d` / `7d` / `30d` / `90d`):** Enable **Auto-Offload** right inside the app to check at startup and every hour in low-priority background mode — never missing a window if your Mac was powered off.
 - **Single-Prompt Batch Queue:** Offload multiple apps in one click — even Mac App Store apps require at most one Touch ID / password prompt per batch.
@@ -32,6 +32,7 @@ Click the placeholder anytime — in Finder, Spotlight, or the Dock — and OUA 
    xattr -cr /Applications/OUA.app
    ```
 4. Launch **OUA** from `/Applications` (make sure **iCloud Drive** is enabled in *System Settings → Apple Account → iCloud*).
+5. *(Optional)* To offload apps directly from Finder, toggle **Finder Quick Action** ON in OUA's bottom bar, then right-click any app in `/Applications` → **Quick Actions → Customize…** (*System Settings → Extensions → Finder*) and check **Offload with OUA**.
 
 ---
 
