@@ -12,7 +12,8 @@ Click the placeholder anytime — in Finder, Spotlight, or the Dock — and OUA 
 
 - **System Apps Always Protected:** All macOS System apps, Utilities, Safari, and OUA itself are locked and never offloaded.
 - **Opt-In Control:** Every third-party app starts protected. Toggle **Eligible** only on the apps you want OUA to manage.
-- **iOS-Style Placeholder Icons (New in v1.1):** Offloaded apps appear in `/Applications`, Finder, Spotlight, and the Dock at **50% opacity** with **OUA's photorealistic cloud + blue download badge (`↓`)** — instantly recognizable at a glance. Click to restore & launch automatically.
+- **Finder Quick Action (New in v1.2):** Flip **Finder Quick Action** ON inside OUA to right-click any app (or multiple apps) in Finder → **Quick Actions → Offload with OUA** without even opening the app.
+- **iOS-Style Placeholder Icons:** Offloaded apps appear in `/Applications`, Finder, Spotlight, and the Dock at **50% opacity** with **OUA's photorealistic cloud + blue download badge (`↓`)** — instantly recognizable at a glance. Click to restore & launch automatically.
 - **Auto-Offload Rules (`1d` / `7d` / `30d` / `90d`):** Enable **Auto-Offload** right inside the app to check at startup and every hour in low-priority background mode — never missing a window if your Mac was powered off.
 - **Single-Prompt Batch Queue:** Offload multiple apps in one click — even Mac App Store apps require at most one Touch ID / password prompt per batch.
 - **Automatic Post-Archive Cleanup:** Clears safe recreatable caches and triggers `brctl evict` to reclaim SSD space right away.
@@ -22,9 +23,9 @@ Click the placeholder anytime — in Finder, Spotlight, or the Dock — and OUA 
 
 ## Download & Install
 
-> **Compatibility:** Built and tested exclusively on **Apple Silicon Macs (M-series)** running **macOS 14+** with **iCloud Drive** enabled. The prebuilt v1.1.2 `.dmg` is `arm64` only (Intel Macs are not supported yet).
+> **Compatibility:** Built and tested exclusively on **Apple Silicon Macs (M-series)** running **macOS 14+** with **iCloud Drive** enabled. The prebuilt v1.2.0 `.dmg` is `arm64` only (Intel Macs are not supported yet).
 
-1. Download **`OUA-1.1.2.dmg`** from the [Latest GitHub Release](https://github.com/fonsecajr/oua/releases/latest).
+1. Download **`OUA-1.2.0.dmg`** from the [Latest GitHub Release](https://github.com/fonsecajr/oua/releases/latest).
 2. Open the DMG and drag **`OUA.app`** into **`Applications`**.
 3. Since this open-source build is currently ad-hoc signed, clear the macOS quarantine attribute once in Terminal before first launch:
    ```bash
@@ -45,8 +46,8 @@ cd oua
 # Build standalone OUA.app and install to /Applications
 ./app/scripts/build-app.sh --install
 
-# Package distributable DMG (outputs dist/OUA-1.1.2.dmg)
-./app/scripts/build-dmg.sh 1.1.2
+# Package distributable DMG (outputs dist/OUA-1.2.0.dmg)
+./app/scripts/build-dmg.sh 1.2.0
 ```
 
 ---

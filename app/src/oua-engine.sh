@@ -819,6 +819,95 @@ cmd_evict() {
   echo "Eviction requested for $count synced file(s)."
 }
 
+cmd_finder_offload() {
+  local notify
+  notify() {
+    local msg="$1"
+    local esc="${msg//\"/\\\"}"
+    /usr/bin/osascript -e "display notification \"$esc\" with title \"OUA — Offload Unused Apps\"" >/dev/null 2>&1 || true
+  }
+
+  if ! ensure_icloud_ready >/dev/null 2>&1; then
+    notify "iCloud Drive is not enabled on this Mac."
+    return 1
+  fi
+
+  local ready_apps=()
+  local skipped_sys=()
+  local already_archived=()
+  local raw_path
+
+  for raw_path in "$@"; do
+    [[ -d "$raw_path" && "$raw_path" == *.app ]] || continue
+    local app_name app_dir
+    app_name="$(basename "$raw_path")"
+    app_dir="$(dirname "$raw_path")"
+
+    if [[ "$app_dir" != "/Applications" ]]; then
+      notify "OUA only offloads apps inside /Applications ($app_name skipped)."
+      continue
+    fi
+
+    if is_protected_system_app "$raw_path"; then
+      skipped_sys+=("${app_name%.app}")
+      continue
+    fi
+
+    if is_stub "$raw_path"; then
+      already_archived+=("${app_name%.app}")
+      continue
+    fi
+
+    if is_running "$raw_path"; then
+      local display_n="${app_name%.app}"
+      local choice=""
+      choice="$(/usr/bin/osascript -e "button returned of (display dialog \"$display_n is currently open. Quit it and offload to iCloud Drive?\" with title \"OUA — Offload Unused Apps\" buttons {\"Skip\", \"Quit & Offload\"} default button \"Quit & Offload\" cancel button \"Skip\")" 2>/dev/null || echo "Skip")"
+      if [[ "$choice" != "Quit & Offload" ]]; then
+        continue
+      fi
+      /usr/bin/osascript -e "tell application \"${display_n}\" to quit" >/dev/null 2>&1 || true
+      local tries=0
+      while is_running "$raw_path" && [[ "$tries" -lt 15 ]]; do
+        sleep 0.4
+        tries=$((tries + 1))
+      done
+      if is_running "$raw_path"; then
+        notify "Could not quit $display_n. Skipped."
+        continue
+      fi
+    fi
+
+    ready_apps+=("$app_name")
+  done
+
+  if [[ "${#ready_apps[@]}" -eq 0 ]]; then
+    if [[ "${#already_archived[@]}" -gt 0 ]]; then
+      notify "${already_archived[0]} is already offloaded — double-click it anytime to restore."
+    elif [[ "${#skipped_sys[@]}" -gt 0 ]]; then
+      notify "${skipped_sys[0]} is a protected System app and cannot be offloaded."
+    else
+      notify "No eligible apps selected to offload."
+    fi
+    return 0
+  fi
+
+  if [[ "${#ready_apps[@]}" -eq 1 ]]; then
+    notify "Offloading ${ready_apps[0]%.app} to iCloud Drive..."
+  else
+    notify "Offloading ${#ready_apps[@]} apps to iCloud Drive..."
+  fi
+
+  if cmd_archive_batch "${ready_apps[@]}"; then
+    if [[ "${#ready_apps[@]}" -eq 1 ]]; then
+      notify "Offloaded ${ready_apps[0]%.app} to iCloud Drive! Click its cloud icon anytime to restore."
+    else
+      notify "Offloaded ${#ready_apps[@]} apps to iCloud Drive!"
+    fi
+  else
+    notify "Offload finished with warnings. Open OUA to check status."
+  fi
+}
+
 cmd_refresh_icons() {
   local force=false
   while [[ $# -gt 0 ]]; do
@@ -959,6 +1048,10 @@ case "$CMD" in
     ;;
   refresh-icons)
     cmd_refresh_icons "$@"
+    ;;
+  finder-offload)
+    [[ $# -lt 1 ]] && { echo "Please specify at least one .app path." >&2; exit 1; }
+    cmd_finder_offload "$@"
     ;;
   -h|--help)
     usage
