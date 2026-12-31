@@ -197,14 +197,13 @@ final class ArchiverStore: ObservableObject {
     <string>/bin/bash</string>
     <string>\(enginePath)</string>
     <string>auto</string>
+    <string>--startup-delay</string>
+    <string>60</string>
   </array>
-  <key>StartCalendarInterval</key>
-  <dict>
-    <key>Hour</key>
-    <integer>10</integer>
-    <key>Minute</key>
-    <integer>0</integer>
-  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StartInterval</key>
+  <integer>3600</integer>
   <key>ProcessType</key>
   <string>Background</string>
   <key>LowPriorityIO</key>
@@ -223,16 +222,16 @@ final class ArchiverStore: ObservableObject {
                 runLaunchctl(["bootout", "gui/\(uid)", plistPath])
                 runLaunchctl(["bootstrap", "gui/\(uid)", plistPath])
                 autoScheduleEnabled = true
-                statusMessage = "Daily auto-offload enabled (runs at 10:00 AM)."
+                statusMessage = "Auto-offload enabled (checks at startup and every hour)."
             } catch {
                 autoScheduleEnabled = false
-                statusMessage = "Failed to enable daily schedule: \(error.localizedDescription)"
+                statusMessage = "Failed to enable auto-offload schedule: \(error.localizedDescription)"
             }
         } else {
             runLaunchctl(["bootout", "gui/\(uid)", plistPath])
             try? fm.removeItem(at: launchAgentURL)
             autoScheduleEnabled = false
-            statusMessage = "Daily auto-offload disabled."
+            statusMessage = "Auto-offload disabled."
         }
     }
 
@@ -909,13 +908,13 @@ struct ContentView: View {
                             get: { store.autoScheduleEnabled },
                             set: { newVal in store.setAutoSchedule(newVal) }
                         )) {
-                            Text("Daily Auto")
+                            Text("Auto-Offload")
                                 .font(.caption.weight(.medium))
                                 .foregroundColor(.secondary)
                         }
                         .toggleStyle(.switch)
                         .controlSize(.mini)
-                        .help("Automatically offload eligible unused apps every day at 10:00 AM")
+                        .help("Automatically checks at startup and every hour to offload eligible unused apps")
 
                         Divider().frame(height: 16)
 

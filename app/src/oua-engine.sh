@@ -707,11 +707,11 @@ cmd_restore() {
 }
 
 cmd_candidates_or_auto() {
-  ensure_icloud_ready || return 1
   local mode="$1"
   shift
   local days="$DEFAULT_AUTO_DAYS"
   local dry_run=false
+  local startup_delay=0
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -723,12 +723,28 @@ cmd_candidates_or_auto() {
         dry_run=true
         shift
         ;;
+      --startup-delay)
+        startup_delay="$2"
+        shift 2
+        ;;
       *)
         echo "Unknown option: $1" >&2
         exit 1
         ;;
     esac
   done
+
+  if [[ "$startup_delay" -gt 0 ]]; then
+    local boot_sec now_sec uptime_sec
+    boot_sec="$(/usr/sbin/sysctl -n kern.boottime 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="sec"){gsub(/[^0-9]/,"",$(i+1)); print $(i+1); exit}}' || echo 0)"
+    now_sec="$(date +%s)"
+    uptime_sec=$((now_sec - ${boot_sec:-0}))
+    if [[ "${boot_sec:-0}" -gt 0 && "$uptime_sec" -lt 180 ]]; then
+      sleep "$startup_delay"
+    fi
+  fi
+
+  ensure_icloud_ready || return 1
 
   local now_epoch cutoff_epoch
   now_epoch="$(date +%s)"

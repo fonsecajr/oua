@@ -11,7 +11,7 @@ APP_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$APP_ROOT/.." && pwd)"
 
 INSTALL_TO_APPS=false
-VERSION="1.1.1"
+VERSION="1.1.2"
 SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 
 while [[ $# -gt 0 ]]; do
