@@ -25,9 +25,9 @@ Click the placeholder anytime — in Finder, Spotlight, or the Dock — and OUA 
 
 ## Download & Install
 
-> **Compatibility:** Built and tested exclusively on **Apple Silicon Macs (M-series)** running **macOS 14+** with **iCloud Drive** enabled. The prebuilt v1.3.0 `.dmg` is `arm64` only (Intel Macs are not supported yet).
+> **Compatibility:** Built and tested exclusively on **Apple Silicon Macs (M-series)** running **macOS 14+** with **iCloud Drive** enabled. The prebuilt v1.3.1 `.dmg` is `arm64` only (Intel Macs are not supported yet).
 
-1. Download **`OUA-1.3.0.dmg`** from the [Latest GitHub Release](https://github.com/fonsecajr/oua/releases/latest).
+1. Download **`OUA-1.3.1.dmg`** from the [Latest GitHub Release](https://github.com/fonsecajr/oua/releases/latest).
 2. Open the DMG and drag **`OUA.app`** into **`Applications`**.
 3. Since this open-source build is currently ad-hoc signed, clear the macOS quarantine attribute once in Terminal before first launch:
    ```bash
@@ -49,8 +49,8 @@ cd oua
 # Build standalone OUA.app and install to /Applications
 ./app/scripts/build-app.sh --install
 
-# Package distributable DMG (outputs dist/OUA-1.3.0.dmg)
-./app/scripts/build-dmg.sh 1.3.0
+# Package distributable DMG (outputs dist/OUA-1.3.1.dmg)
+./app/scripts/build-dmg.sh 1.3.1
 ```
 
 ---

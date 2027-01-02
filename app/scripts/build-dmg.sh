@@ -9,7 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$APP_ROOT/.." && pwd)"
 
-VERSION="${1:-1.3.0}"
+VERSION="${1:-1.3.1}"
 DIST_DIR="$REPO_ROOT/dist"
 SRC_APP="$DIST_DIR/OUA.app"
 OUT_DMG="$DIST_DIR/OUA-${VERSION}.dmg"

@@ -400,7 +400,7 @@ final class ArchiverStore: ObservableObject {
   <key>CFBundlePackageType</key>
   <string>BNDL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.3.0</string>
+  <string>1.3.1</string>
   <key>NSServices</key>
   <array>
     <dict>
@@ -1982,7 +1982,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc func showAboutPanel() {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.1"
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "OUA — Offload Unused Apps",
             .applicationVersion: version,

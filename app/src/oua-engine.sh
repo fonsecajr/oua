@@ -474,6 +474,12 @@ mark_needs_approval() {
   fi
 }
 
+# True when the background pass cannot swap this app without an admin prompt.
+# Checked BEFORE compressing, so a blocked app is not zipped and uploaded again every hour.
+needs_admin_to_swap() {
+  [[ ! -w "$1" ]] || grep -Fxq "$(basename "$1")" "$NEEDS_APPROVAL_FILE" 2>/dev/null
+}
+
 clear_needs_approval() {
   local app_name="$1"
   [[ -f "$NEEDS_APPROVAL_FILE" ]] || return 0
@@ -525,6 +531,12 @@ cmd_archive() {
 
   if is_running "$app_path"; then
     echo "Error: $app_name is currently running. Please quit the app before archiving." >&2
+    return 1
+  fi
+
+  if [[ "$allow_admin" != "true" ]] && needs_admin_to_swap "$app_path"; then
+    mark_needs_approval "$app_name"
+    echo "Notice: skipping $app_name in background mode (requires admin permission)." >&2
     return 1
   fi
 
@@ -849,7 +861,12 @@ cmd_candidates_or_auto() {
       printf '  - %-28s | %5d MB | %3d days | %s\n' "$app_name" "$size_mb" "$idle_days" "$label"
 
       if [[ "$mode" == "auto" && "$dry_run" == false ]]; then
-        cmd_archive "$app_path" "false" || echo "  -> Skipping $app_name and continuing..."
+        if needs_admin_to_swap "$app_path"; then
+          mark_needs_approval "$app_name"
+          echo "  -> $app_name needs approval: open OUA and click Offload once."
+        else
+          cmd_archive "$app_path" "false" || echo "  -> Skipping $app_name and continuing..."
+        fi
       fi
     fi
   done
