@@ -561,7 +561,7 @@
         <a href="#features">Features</a>
         <a href="#faq">FAQ</a>
         <a href="https://github.com/fonsecajr/oua" target="_blank" rel="noopener">GitHub</a>
-        <a class="nav-cta" href="https://github.com/fonsecajr/oua/releases/latest/download/OUA-1.2.0.dmg">Download</a>
+        <a class="nav-cta" href="https://github.com/fonsecajr/oua/releases/latest/download/OUA-1.3.0.dmg">Download</a>
       </div>
     </nav>
 
@@ -570,7 +570,7 @@
         <img class="hero-icon" src="/assets/oua-icon.jpg" alt="OUA — Offload Unused Apps" />
       </div>
       <div>
-        <span class="pill">v1.2 &bull; macOS 14+ &bull; Free &amp; Open Source</span>
+        <span class="pill">v1.3 &bull; macOS 14+ &bull; Free &amp; Open Source</span>
       </div>
       <h1><em>OUA</em> — Offload Unused Apps,<br />finally on macOS.</h1>
       <p class="subtitle">
@@ -578,8 +578,8 @@
         Archive heavy apps to iCloud Drive, keep clickable placeholders in <code>/Applications</code>, and restore in one click.
       </p>
       <div class="cta-row">
-        <a class="btn-primary" href="https://github.com/fonsecajr/oua/releases/latest/download/OUA-1.2.0.dmg">
-          Download OUA 1.2.0 (.dmg)
+        <a class="btn-primary" href="https://github.com/fonsecajr/oua/releases/latest/download/OUA-1.3.0.dmg">
+          Download OUA 1.3.0 (.dmg)
         </a>
         <a class="btn-secondary" href="https://github.com/fonsecajr/oua" target="_blank" rel="noopener">
           View Source on GitHub
@@ -606,23 +606,20 @@
         <div class="win-top">
           <div class="win-brand">
             <strong>OUA</strong>
-            <span>Offload Unused Apps</span>
+            <span>12.8 GB freed &bull; + 688 MB available</span>
           </div>
           <div class="badges">
-            <span class="stat-pill orange">Eligible: 2</span>
-            <span class="stat-pill blue">In iCloud: 18</span>
-            <span class="stat-pill green">Protected: 52</span>
+            <span class="stat-pill blue">Auto-Offload: After 7 days</span>
           </div>
         </div>
         <div class="win-controls">
-          <span class="fake-btn">&#9729; Archive Now (2)</span>
+          <span class="fake-btn">&#9729; Offload Now (1)</span>
           <div class="seg-group">
-            <span>Auto-Offload: ON &bull; After:</span>
             <div class="seg">
-              <span>1d</span>
-              <span>7d</span>
-              <span>30d</span>
-              <span class="active">90d</span>
+              <span class="active">All</span>
+              <span>Eligible</span>
+              <span>In iCloud</span>
+              <span>Keep on Mac</span>
             </div>
           </div>
         </div>
@@ -654,13 +651,13 @@
           <div class="row-name">Xmind</div>
           <div class="row-size">688 MB</div>
           <span class="stat-pill orange">Eligible</span>
-          <span class="row-action">Archive</span>
+          <span class="row-action">Offload</span>
         </div>
         <div class="app-row">
           <div class="mini-icon" style="background: linear-gradient(135deg,#0ea5e9,#2563eb);">S</div>
           <div class="row-name">Safari <span class="sys-tag">System</span></div>
           <div class="row-size">36 MB</div>
-          <span class="stat-pill green">Protected</span>
+          <span class="stat-pill green">System</span>
           <span class="row-size" title="Always protected">&#128274;</span>
         </div>
       </div>
@@ -706,15 +703,15 @@
         </div>
         <div class="card">
           <h3>Single-Prompt Batch Queue</h3>
-          <p>Archive multiple apps in one click. Even Mac App Store apps share a single Touch ID / password prompt per batch.</p>
+          <p>Offload multiple apps in one click. Even Mac App Store apps share a single Touch ID / password prompt per batch.</p>
         </div>
         <div class="card">
           <h3>Running App Detection</h3>
-          <p>OUA detects open apps in real time and prompts you to quit or skip them safely before archiving.</p>
+          <p>OUA detects open apps in real time and prompts you to quit or skip them safely before offloading.</p>
         </div>
         <div class="card">
           <h3>Finder Quick Action</h3>
-          <p>Turn on <strong>Finder Quick Action</strong> in OUA, enable it once via <strong>Right-click app &rarr; Quick Actions &rarr; Customize&hellip;</strong>, then offload any app (or batch) right from Finder.</p>
+          <p>Turn on <strong>Finder Quick Action</strong> in <strong>OUA Settings (<code>&#8984;,</code>)</strong>, enable it once via <strong>Right-click app &rarr; Quick Actions &rarr; Customize&hellip;</strong>, then offload any app (or batch) right from Finder.</p>
         </div>
         <div class="card">
           <h3>iOS-Style Cloud Placeholder Icons</h3>
@@ -740,15 +737,15 @@
         </details>
         <details>
           <summary>Why do I need to run <code>xattr -cr /Applications/OUA.app</code> once?</summary>
-          <p>This v1.2.0 open-source release is currently ad-hoc signed rather than Apple Developer notarized. Clearing the download quarantine flag once lets macOS open it normally. You can also inspect and compile the full source yourself in 10 seconds.</p>
+          <p>This v1.3.0 open-source release is currently ad-hoc signed rather than Apple Developer notarized. Clearing the download quarantine flag once lets macOS open it normally. You can also inspect and compile the full source yourself in 10 seconds.</p>
         </details>
         <details>
           <summary>Which Macs are supported? Does it run on Intel Macs?</summary>
-          <p><strong>OUA v1.2.0</strong> is built and tested exclusively on <strong>Apple Silicon Macs (M-series)</strong> running <strong>macOS 14+</strong> with iCloud Drive enabled. The prebuilt <code>.dmg</code> is native <code>arm64</code> only, so Intel Macs are not supported yet.</p>
+          <p><strong>OUA v1.3.0</strong> is built and tested exclusively on <strong>Apple Silicon Macs (M-series)</strong> running <strong>macOS 14+</strong> with iCloud Drive enabled. The prebuilt <code>.dmg</code> is native <code>arm64</code> only, so Intel Macs are not supported yet.</p>
         </details>
         <details>
           <summary>How do I enable &ldquo;Offload with OUA&rdquo; in Finder's Quick Actions menu?</summary>
-          <p>First turn on <strong>Finder Quick Action</strong> in OUA's bottom bar. Then, in Finder, right-click any app in <code>/Applications</code> &rarr; <strong>Quick Actions &rarr; Customize&hellip;</strong> and check <strong>Offload with OUA</strong> once. macOS requires this one-time checkbox in <em>Extensions &rarr; Finder</em> before new Quick Actions appear in the menu.</p>
+          <p>First turn on <strong>Finder Quick Action</strong> in <strong>OUA Settings (<code>&#8984;,</code>)</strong>. Then, in Finder, right-click any app in <code>/Applications</code> &rarr; <strong>Quick Actions &rarr; Customize&hellip;</strong> and check <strong>Offload with OUA</strong> once. macOS requires this one-time checkbox in <em>Extensions &rarr; Finder</em> before new Quick Actions appear in the menu.</p>
         </details>
         <details>
           <summary>Does it work with Mac App Store apps like iMovie and GarageBand?</summary>

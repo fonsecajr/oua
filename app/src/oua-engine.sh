@@ -15,6 +15,7 @@ STATE_DIR="$HOME/Library/Application Support/OUA"
 REGISTRY="$STATE_DIR/archived-registry.tsv"
 ELIGIBLE_LIST="$STATE_DIR/eligible-apps.txt"
 SETTINGS_FILE="$STATE_DIR/settings.env"
+NEEDS_APPROVAL_FILE="$STATE_DIR/needs-approval.txt"
 PLIST_BUDDY="/usr/libexec/PlistBuddy"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 ENGINE_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -449,6 +450,56 @@ resolve_app_path() {
   return 1
 }
 
+# Prints the admin command that swaps one app for its placeholder.
+# The original is set aside first and only removed after the placeholder is in place.
+admin_swap_cmd() {
+  printf '{ mv %q %q && mv %q %q; } && { chown -R %q:staff %q; rm -rf %q; } || { [ -d %q ] && [ ! -e %q ] && mv %q %q; }\n' \
+    "$1" "$3" "$2" "$1" "$4" "$1" "$3" "$3" "$1" "$3" "$1"
+}
+
+# The iCloud copy may be deleted only while the original app is still in place.
+discard_zip_if_original_intact() {
+  if [[ -d "$1" ]] && ! is_stub "$1"; then
+    rm -f "$2" 2>/dev/null || true
+  else
+    echo "WARNING: kept the iCloud copy because the original is missing: $2" >&2
+  fi
+}
+
+mark_needs_approval() {
+  local app_name="$1"
+  touch "$NEEDS_APPROVAL_FILE"
+  if ! grep -Fxq "$app_name" "$NEEDS_APPROVAL_FILE" 2>/dev/null; then
+    printf '%s\n' "$app_name" >> "$NEEDS_APPROVAL_FILE"
+  fi
+}
+
+clear_needs_approval() {
+  local app_name="$1"
+  [[ -f "$NEEDS_APPROVAL_FILE" ]] || return 0
+  local tmp_na
+  tmp_na="$(mktemp /tmp/oua-na.XXXXXX)"
+  grep -Fxv "$app_name" "$NEEDS_APPROVAL_FILE" > "$tmp_na" 2>/dev/null || true
+  mv -f "$tmp_na" "$NEEDS_APPROVAL_FILE"
+}
+
+# Validates archive integrity before moving to iCloud or touching the original app.
+# Uses native /usr/bin/unzip -tq, with a Zip64 fallback for >4 GB archives.
+verify_zip_archive() {
+  local zip_file="$1"
+  [[ -s "$zip_file" ]] || return 1
+  if /usr/bin/unzip -tq "$zip_file" >/dev/null 2>&1; then
+    return 0
+  fi
+  local zsize
+  zsize="$(stat -f '%z' "$zip_file" 2>/dev/null || echo 0)"
+  if [[ "$zsize" -ge 4000000000 ]] && command -v /usr/bin/python3 >/dev/null 2>&1; then
+    /usr/bin/python3 -c 'import sys, zipfile; z=zipfile.ZipFile(sys.argv[1]); sys.exit(0 if z.testzip() is None else 1)' "$zip_file" >/dev/null 2>&1
+    return $?
+  fi
+  return 1
+}
+
 cmd_archive() {
   ensure_icloud_ready || return 1
   local raw_target="$1"
@@ -498,7 +549,16 @@ cmd_archive() {
   _CLEANUP_FILES+=("$tmp_zip" "$tmp_stub_root")
 
   echo "Archiving $app_name (${app_size_mb} MB)..."
-  /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app_path" "$tmp_zip"
+  if ! /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$app_path" "$tmp_zip"; then
+    rm -f "$tmp_zip"
+    echo "Error: failed to compress $app_name." >&2
+    return 1
+  fi
+  if ! verify_zip_archive "$tmp_zip"; then
+    rm -f "$tmp_zip"
+    echo "Error: archive integrity check failed for $app_name; original untouched." >&2
+    return 1
+  fi
   mv -f "$tmp_zip" "$cloud_zip"
 
   local new_stub="$tmp_stub_root/$app_name"
@@ -511,20 +571,23 @@ cmd_archive() {
     [[ -d "$orig_backup" && ! -d "$app_path" ]] && mv "$orig_backup" "$app_path" 2>/dev/null || true
     if [[ "$allow_admin" == "true" ]]; then
       echo "Requesting administrator permission for $app_name..."
-      if /usr/bin/osascript -e "do shell script \"rm -rf '$app_path' && mv '$new_stub' '$app_path' && chown -R '$(id -un)':staff '$app_path'\" with administrator privileges" >/dev/null 2>&1; then
-        :
-      else
-        rm -f "$cloud_zip" 2>/dev/null || true
+      local admin_script="$tmp_stub_root/admin-swap.sh"
+      admin_swap_cmd "$app_path" "$new_stub" "$tmp_stub_root/admin-backup.app" "$(id -un)" > "$admin_script"
+      /usr/bin/osascript -e "do shell script \"/bin/bash '$admin_script'\" with administrator privileges" >/dev/null 2>&1 || true
+      if ! is_stub "$app_path"; then
+        discard_zip_if_original_intact "$app_path" "$cloud_zip"
         echo "Cancelled or missing permission to replace $app_path." >&2
         return 1
       fi
     else
-      rm -f "$cloud_zip" 2>/dev/null || true
+      discard_zip_if_original_intact "$app_path" "$cloud_zip"
+      mark_needs_approval "$app_name"
       echo "Notice: skipping $app_name in background mode (requires admin permission)." >&2
       return 1
     fi
   fi
 
+  clear_needs_approval "$app_name"
   ensure_eligible_entry "$app_name"
   register_archived_app "$app_name" "$orig_bundle_id" "$cloud_zip" "$app_size_mb"
   "$LSREGISTER" -f "$app_path" >/dev/null 2>&1 || true
@@ -609,11 +672,19 @@ cmd_archive_batch() {
       continue
     fi
 
+    if ! verify_zip_archive "$tmp_zip"; then
+      echo "[$idx/$total] Archive integrity check failed for $app_name. Skipping."
+      rm -f "$tmp_zip"
+      skipped=$((skipped + 1))
+      continue
+    fi
+
     mv -f "$tmp_zip" "$cloud_zip"
     build_placeholder_stub "$app_path" "$new_stub" "$cloud_zip"
 
     if mv "$app_path" "$orig_backup" 2>/dev/null && mv "$new_stub" "$app_path" 2>/dev/null; then
       rm -rf "$orig_backup" 2>/dev/null || true
+      clear_needs_approval "$app_name"
       ensure_eligible_entry "$app_name"
       register_archived_app "$app_name" "$orig_bundle_id" "$cloud_zip" "$app_size_mb"
       "$LSREGISTER" -f "$app_path" >/dev/null 2>&1 || true
@@ -639,19 +710,22 @@ cmd_archive_batch() {
     cur_user="$(id -un)"
     {
       echo "#!/usr/bin/env bash"
-      echo "set -e"
       local i
       for i in "${!pending_names[@]}"; do
-        printf 'rm -rf %q && mv %q %q && chown -R %q:staff %q\n' \
-          "${pending_paths[$i]}" "${pending_stubs[$i]}" "${pending_paths[$i]}" "$cur_user" "${pending_paths[$i]}"
+        admin_swap_cmd "${pending_paths[$i]}" "${pending_stubs[$i]}" "$(dirname "${pending_stubs[$i]}")/admin-backup.app" "$cur_user"
       done
+      echo "exit 0"
     } > "$admin_script"
     chmod +x "$admin_script"
 
     echo "Requesting single administrator approval for ${#pending_names[@]} app(s)..."
-    if /usr/bin/osascript -e "do shell script \"/bin/bash '$admin_script'\" with administrator privileges" >/dev/null 2>&1; then
-      local i
-      for i in "${!pending_names[@]}"; do
+    /usr/bin/osascript -e "do shell script \"/bin/bash '$admin_script'\" with administrator privileges" >/dev/null 2>&1 || true
+
+    # Decide per app by what is on disk, never by the exit code of the whole batch.
+    local i
+    for i in "${!pending_names[@]}"; do
+      if is_stub "${pending_paths[$i]}"; then
+        clear_needs_approval "${pending_names[$i]}"
         ensure_eligible_entry "${pending_names[$i]}"
         register_archived_app "${pending_names[$i]}" "${pending_bids[$i]}" "${pending_zips[$i]}" "${pending_sizes[$i]}"
         "$LSREGISTER" -f "${pending_paths[$i]}" >/dev/null 2>&1 || true
@@ -659,15 +733,12 @@ cmd_archive_batch() {
         /usr/bin/brctl evict "${pending_zips[$i]}" >/dev/null 2>&1 || true
         archived_ok=$((archived_ok + 1))
         echo "  -> Archived: ${pending_names[$i]} (${pending_sizes[$i]} MB)"
-      done
-    else
-      echo "Admin approval cancelled — cleaning up ${#pending_names[@]} pending archive(s)."
-      local i
-      for i in "${!pending_names[@]}"; do
-        rm -f "${pending_zips[$i]}" 2>/dev/null || true
+      else
         skipped=$((skipped + 1))
-      done
-    fi
+        discard_zip_if_original_intact "${pending_paths[$i]}" "${pending_zips[$i]}"
+        echo "  -> Not archived: ${pending_names[$i]}"
+      fi
+    done
   fi
 
   echo "Batch complete: ${archived_ok} archived, ${skipped} skipped."
@@ -791,6 +862,11 @@ cmd_candidates_or_auto() {
       echo "(Dry run — no changes made.)"
     fi
   fi
+
+  # Retry iCloud eviction on every real auto-offload pass so finished uploads actually free SSD space.
+  if [[ "$mode" == "auto" && "$dry_run" == false ]]; then
+    cmd_evict || true
+  fi
 }
 
 cmd_list() {
@@ -810,13 +886,19 @@ cmd_list() {
 
 cmd_evict() {
   ensure_icloud_ready || return 1
-  local count=0
+  local evicted=0
+  local still_local=0
   while IFS= read -r -d '' f; do
+    local blks
+    blks="$(stat -f '%b' "$f" 2>/dev/null || echo 0)"
+    [[ "$blks" -eq 0 ]] && continue
     if /usr/bin/brctl evict "$f" >/dev/null 2>&1; then
-      count=$((count + 1))
+      evicted=$((evicted + 1))
+    else
+      still_local=$((still_local + 1))
     fi
-  done < <(find "$ICLOUD_BASE" -type f ! -name ".*" -print0 2>/dev/null)
-  echo "Eviction requested for $count synced file(s)."
+  done < <(find "$ICLOUD_APP_DIR" -maxdepth 1 -type f -name "*.zip" -print0 2>/dev/null)
+  echo "Eviction pass: $evicted evicted, $still_local still uploading/local."
 }
 
 cmd_finder_offload() {

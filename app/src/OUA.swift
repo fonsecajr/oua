@@ -2,25 +2,27 @@ import Cocoa
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - Model
+// MARK: - Models
 
 struct AppEntry: Identifiable, Hashable {
-    let id: String              // normalized lowercase bundle filename (e.g. "affinity.app")
-    let bundleName: String      // actual filename (e.g. "Affinity.app")
-    let displayName: String     // display name (e.g. "Affinity")
-    let appPath: String?        // path on disk if installed
-    let isSystemProtected: Bool // macOS system apps + Safari + OUA (always protected)
-    let isArchived: Bool        // placeholder stub in /Applications
-    var isEligible: Bool        // opt-in: user selected this app as eligible for archiving
-    var sizeBytes: Int64        // physical size on disk (or archived size from registry)
-    var isRunning: Bool         // currently open in macOS
+    let id: String                  // normalized lowercase bundle filename (e.g. "affinity.app")
+    let bundleName: String          // actual filename (e.g. "Affinity.app")
+    let displayName: String         // display name (e.g. "Affinity")
+    let appPath: String?            // path on disk if installed
+    let isSystemProtected: Bool     // macOS System apps + Utilities + Safari + OUA (always locked)
+    let isArchived: Bool            // placeholder stub in /Applications
+    let isUploadingToICloud: Bool   // true when offloaded .zip still holds local SSD blocks
+    let needsApproval: Bool         // true when background Auto-Offload skipped due to admin ownership
+    var isEligible: Bool            // opt-in: user allowed this app to be offloaded
+    var sizeBytes: Int64            // size in bytes (from du -sk or archived-registry.tsv)
+    var isRunning: Bool             // currently open in macOS
 }
 
 enum FilterMode: String, CaseIterable, Identifiable {
     case all = "All"
     case eligible = "Eligible"
-    case archived = "In iCloud"
-    case protected = "Protected"
+    case inICloud = "In iCloud"
+    case keepOnMac = "Keep on Mac"
 
     var id: String { rawValue }
 }
@@ -32,23 +34,56 @@ enum SortMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum BannerKind {
+    case info
+    case success
+    case warning
+    case error
+}
+
+final class SyncLineBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lines: [String] = []
+
+    func append(_ newLines: [String]) {
+        lock.withLock {
+            lines.append(contentsOf: newLines)
+        }
+    }
+
+    func snapshot() -> [String] {
+        lock.withLock {
+            lines
+        }
+    }
+}
+
 // MARK: - Store
 
 @MainActor
 final class ArchiverStore: ObservableObject {
     @Published var entries: [AppEntry] = []
+    @Published var selectedAppIds: Set<String> = []
     @Published var searchText: String = ""
     @Published var filterMode: FilterMode = .all
     @Published var sortMode: SortMode = .name
+
     @Published var autoOffloadDays: Int = 90
     @Published var autoScheduleEnabled: Bool = false
     @Published var finderQuickActionEnabled: Bool = false
     @Published var isICloudAvailable: Bool = true
-    @Published var statusMessage: String = ""
+
+    // Operation progress & top banner
     @Published var busyAppId: String? = nil
     @Published var isBatchRunning: Bool = false
-    @Published var showingAddSheet: Bool = false
-    @Published var manualName: String = ""
+    @Published var progressCurrent: Int = 0
+    @Published var progressTotal: Int = 0
+    @Published var progressText: String = ""
+
+    @Published var bannerKind: BannerKind? = nil
+    @Published var bannerTitle: String = ""
+    @Published var bannerDetails: [String] = []
+    @Published var showingDetailsSheet: Bool = false
 
     static let allowedDays: [Int] = [1, 7, 30, 90]
 
@@ -56,10 +91,22 @@ final class ArchiverStore: ObservableObject {
     let eligibleListURL: URL
     let settingsURL: URL
     let registryURL: URL
+    let needsApprovalURL: URL
     let launchAgentURL: URL
     let quickActionURL: URL
     let engineScriptPath: String
     private var preservedCustomSettings: [String: String] = [:]
+    private var isBackgroundEvictRunning: Bool = false
+    private var lastEvictAttempt: Date = .distantPast
+    var onOpenSettings: (() -> Void)?
+
+    private static let byteFormatter: ByteCountFormatter = {
+        let f = ByteCountFormatter()
+        f.countStyle = .file // base 1000, matching macOS Finder
+        f.allowedUnits = [.useMB, .useGB, .useTB]
+        f.isAdaptive = true
+        return f
+    }()
 
     private static let alwaysProtectedNames: Set<String> = [
         "safari.app", "oua.app", "app store.app", "automator.app", "books.app",
@@ -82,6 +129,7 @@ final class ArchiverStore: ObservableObject {
         self.eligibleListURL = stateDir.appendingPathComponent("eligible-apps.txt")
         self.settingsURL = stateDir.appendingPathComponent("settings.env")
         self.registryURL = stateDir.appendingPathComponent("archived-registry.tsv")
+        self.needsApprovalURL = stateDir.appendingPathComponent("needs-approval.txt")
         self.launchAgentURL = home
             .appendingPathComponent("Library/LaunchAgents/com.fonsecajr.oua.auto-offload.plist")
         self.quickActionURL = home
@@ -103,6 +151,12 @@ final class ArchiverStore: ObservableObject {
         reload()
     }
 
+    var isBusy: Bool {
+        isBatchRunning || busyAppId != nil
+    }
+
+    // MARK: - Computed Views & Storage Hero Metrics
+
     var filteredEntries: [AppEntry] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let filtered = entries.filter { item in
@@ -113,17 +167,23 @@ final class ArchiverStore: ObservableObject {
                 }
             case .eligible:
                 if !item.isEligible || item.isArchived || item.isSystemProtected { return false }
-            case .archived:
+            case .inICloud:
                 if !item.isArchived { return false }
-            case .protected:
+            case .keepOnMac:
                 if item.isEligible || item.isArchived { return false }
             }
-            if q.isEmpty { return true }
-            return item.displayName.lowercased().contains(q) || item.bundleName.lowercased().contains(q)
+            if !q.isEmpty {
+                return item.displayName.lowercased().contains(q)
+                    || item.bundleName.lowercased().contains(q)
+            }
+            return true
         }
+
         switch sortMode {
         case .name:
-            return filtered.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+            return filtered.sorted {
+                $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
+            }
         case .size:
             return filtered.sorted {
                 if $0.sizeBytes != $1.sizeBytes { return $0.sizeBytes > $1.sizeBytes }
@@ -140,41 +200,105 @@ final class ArchiverStore: ObservableObject {
         entries.filter { $0.isArchived }.count
     }
 
-    var protectedCount: Int {
-        entries.filter { !$0.isEligible && !$0.isArchived }.count
+    var uploadingCount: Int {
+        entries.filter { $0.isArchived && $0.isUploadingToICloud }.count
     }
 
-    func loadSettings() {
-        guard let content = try? String(contentsOf: settingsURL, encoding: .utf8) else { return }
-        for line in content.components(separatedBy: .newlines) {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
-            let parts = trimmed.split(separator: "=", maxSplits: 1)
-            guard parts.count == 2 else { continue }
-            let k = String(parts[0]).trimmingCharacters(in: .whitespaces)
-            let v = String(parts[1]).trimmingCharacters(in: .whitespaces)
-            if k == "AUTO_OFFLOAD_DAYS", let val = Int(v), Self.allowedDays.contains(val) {
-                self.autoOffloadDays = val
-            } else {
-                preservedCustomSettings[k] = v
-            }
+    /// Bytes genuinely freed from the local SSD (offloaded AND evicted from iCloud local cache).
+    var freedBytes: Int64 {
+        entries
+            .filter { $0.isArchived && !$0.isUploadingToICloud }
+            .reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    /// Bytes currently eligible to be offloaded on the next run.
+    var potentialOffloadBytes: Int64 {
+        entries
+            .filter { $0.isEligible && !$0.isArchived && !$0.isSystemProtected && $0.appPath != nil }
+            .reduce(0) { $0 + $1.sizeBytes }
+    }
+
+    var selectedEntries: [AppEntry] {
+        entries.filter { selectedAppIds.contains($0.id) }
+    }
+
+    var autoOffloadSummary: String {
+        if autoScheduleEnabled {
+            let dayWord = autoOffloadDays == 1 ? "1 day" : "\(autoOffloadDays) days"
+            return "Auto-Offload: After \(dayWord)"
+        }
+        return "Auto-Offload: Off"
+    }
+
+    func dayLabel(_ days: Int) -> String {
+        days == 1 ? "1 day" : "\(days) days"
+    }
+
+    func formatBytes(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "" }
+        if bytes < 1_000_000 { return "< 1 MB" }
+        return Self.byteFormatter.string(fromByteCount: bytes)
+    }
+
+    func setBanner(_ kind: BannerKind, title: String, details: [String] = []) {
+        self.bannerKind = kind
+        self.bannerTitle = title
+        self.bannerDetails = details
+    }
+
+    func clearBanner() {
+        self.bannerKind = nil
+        self.bannerTitle = ""
+        self.bannerDetails = []
+    }
+
+    func openICloudSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane") {
+            NSWorkspace.shared.open(url)
         }
     }
 
+    // MARK: - Settings Persistence
+
+    func loadSettings() {
+        preservedCustomSettings = [:]
+        guard let content = try? String(contentsOf: settingsURL, encoding: .utf8) else {
+            autoOffloadDays = 90
+            return
+        }
+        var foundDays = 90
+        for line in content.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
+            guard let eq = trimmed.firstIndex(of: "=") else { continue }
+            let key = String(trimmed[..<eq]).trimmingCharacters(in: .whitespaces)
+            let val = String(trimmed[trimmed.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+            if key == "AUTO_OFFLOAD_DAYS", let d = Int(val), Self.allowedDays.contains(d) {
+                foundDays = d
+            } else if !key.isEmpty {
+                preservedCustomSettings[key] = val
+            }
+        }
+        autoOffloadDays = foundDays
+    }
+
     func setAutoOffloadDays(_ days: Int) {
-        self.autoOffloadDays = days
-        let fm = FileManager.default
-        try? fm.createDirectory(at: stateDir, withIntermediateDirectories: true)
-        var lines = ["AUTO_OFFLOAD_DAYS=\(days)"]
+        guard Self.allowedDays.contains(days) else { return }
+        autoOffloadDays = days
+        var lines: [String] = [
+            "# OUA (Offload Unused Apps) settings",
+            "AUTO_OFFLOAD_DAYS=\(days)"
+        ]
         for (k, v) in preservedCustomSettings.sorted(by: { $0.key < $1.key }) {
             lines.append("\(k)=\(v)")
         }
         let text = lines.joined(separator: "\n") + "\n"
         do {
+            try FileManager.default.createDirectory(at: stateDir, withIntermediateDirectories: true)
             try text.write(to: settingsURL, atomically: true, encoding: .utf8)
-            statusMessage = "Auto-archive set to \(days) \(days == 1 ? "day" : "days") of inactivity."
+            setBanner(.info, title: "Auto-offload delay set to \(dayLabel(days)) of inactivity.")
         } catch {
-            statusMessage = "Failed to save setting: \(error.localizedDescription)"
+            setBanner(.error, title: "Failed to save setting: \(error.localizedDescription)")
         }
     }
 
@@ -227,16 +351,16 @@ final class ArchiverStore: ObservableObject {
                 runLaunchctl(["bootout", "gui/\(uid)", plistPath])
                 runLaunchctl(["bootstrap", "gui/\(uid)", plistPath])
                 autoScheduleEnabled = true
-                statusMessage = "Auto-offload enabled (checks at startup and every hour)."
+                setBanner(.success, title: "Auto-Offload enabled (checks at startup and every hour).")
             } catch {
                 autoScheduleEnabled = false
-                statusMessage = "Failed to enable auto-offload schedule: \(error.localizedDescription)"
+                setBanner(.error, title: "Failed to enable Auto-Offload: \(error.localizedDescription)")
             }
         } else {
             runLaunchctl(["bootout", "gui/\(uid)", plistPath])
             try? fm.removeItem(at: launchAgentURL)
             autoScheduleEnabled = false
-            statusMessage = "Auto-offload disabled."
+            setBanner(.info, title: "Auto-Offload disabled.")
         }
     }
 
@@ -276,7 +400,7 @@ final class ArchiverStore: ObservableObject {
   <key>CFBundlePackageType</key>
   <string>BNDL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.2.0</string>
+  <string>1.3.0</string>
   <key>NSServices</key>
   <array>
     <dict>
@@ -452,16 +576,25 @@ final class ArchiverStore: ObservableObject {
                 try documentWflow.write(to: contentsDir.appendingPathComponent("document.wflow"), atomically: true, encoding: .utf8)
                 refreshFinderServices()
                 finderQuickActionEnabled = true
-                statusMessage = "Installed! Right-click an app in Finder → Quick Actions → Customize… → enable Offload with OUA."
+                setBanner(
+                    .success,
+                    title: "Finder Quick Action installed.",
+                    details: [
+                        "To enable it once in macOS:",
+                        "1. Open /Applications in Finder.",
+                        "2. Right-click any app → Quick Actions → Customize…",
+                        "3. Check \"Offload with OUA\"."
+                    ]
+                )
             } catch {
                 finderQuickActionEnabled = false
-                statusMessage = "Failed to install Finder Quick Action: \(error.localizedDescription)"
+                setBanner(.error, title: "Failed to install Finder Quick Action: \(error.localizedDescription)")
             }
         } else {
             try? fm.removeItem(at: quickActionURL)
             refreshFinderServices()
             finderQuickActionEnabled = false
-            statusMessage = "Finder Quick Action removed."
+            setBanner(.info, title: "Finder Quick Action removed.")
         }
     }
 
@@ -475,28 +608,33 @@ final class ArchiverStore: ObservableObject {
         proc.waitUntilExit()
     }
 
-    private func isSystemApp(name: String, path: String?) -> Bool {
-        if let p = path, p.hasPrefix("/System/") || p.hasPrefix("/Applications/Utilities/") {
-            return true
-        }
-        return Self.alwaysProtectedNames.contains(name.lowercased())
-    }
+    // MARK: - Helpers & State Parsing (Formats preserved 100%)
 
     private func normalize(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         let lower = trimmed.lowercased()
-        let withExt = (lower.hasSuffix(".app") || lower.hasSuffix(".bundle")) ? trimmed : "\(trimmed).app"
-        return withExt.lowercased()
+        if lower.hasSuffix(".app") || lower.hasSuffix(".bundle") {
+            return lower
+        }
+        return lower + ".app"
     }
 
     private func canonicalBundleName(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lower = trimmed.lowercased()
-        if lower.hasSuffix(".app") || lower.hasSuffix(".bundle") {
+        if trimmed.lowercased().hasSuffix(".app") || trimmed.lowercased().hasSuffix(".bundle") {
             return trimmed
         }
-        return "\(trimmed).app"
+        return trimmed + ".app"
+    }
+
+    private func isSystemApp(name: String, path: String?) -> Bool {
+        if let p = path {
+            if p.hasPrefix("/System/") || p.hasPrefix("/Applications/Utilities/") {
+                return true
+            }
+        }
+        return Self.alwaysProtectedNames.contains(name.lowercased())
     }
 
     private func readEligibleMap() -> [String: String] {
@@ -534,33 +672,63 @@ final class ArchiverStore: ObservableObject {
         do {
             try text.write(to: eligibleListURL, atomically: true, encoding: .utf8)
         } catch {
-            statusMessage = "Failed to save list: \(error.localizedDescription)"
+            setBanner(.error, title: "Failed to save eligible list: \(error.localizedDescription)")
         }
     }
 
-    private func readArchivedSizesMB() -> [String: Int64] {
-        var map: [String: Int64] = [:]
+    private struct ArchivedMeta {
+        let sizeBytes: Int64
+        let cloudZipPath: String
+    }
+
+    private func readArchivedRegistry() -> [String: ArchivedMeta] {
+        var map: [String: ArchivedMeta] = [:]
         guard let content = try? String(contentsOf: registryURL, encoding: .utf8) else { return map }
         for line in content.components(separatedBy: .newlines) {
             let cols = line.components(separatedBy: "\t")
-            if cols.count >= 4, let mb = Int64(cols[3]) {
-                map[cols[0].lowercased()] = mb * 1024 * 1024
+            if cols.count >= 4 {
+                let key = cols[0].lowercased()
+                let zipPath = cols[2]
+                let mb = Int64(cols[3]) ?? 0
+                // du -sm records MiB (1024*1024)
+                map[key] = ArchivedMeta(sizeBytes: mb * 1_048_576, cloudZipPath: zipPath)
             }
         }
         return map
     }
 
-    func formatBytes(_ bytes: Int64) -> String {
-        guard bytes > 0 else { return "" }
-        let gb = Double(bytes) / 1_073_741_824.0
-        if gb >= 1.0 {
-            return String(format: "%.1f GB", gb)
+    private func readNeedsApprovalSet() -> Set<String> {
+        guard let content = try? String(contentsOf: needsApprovalURL, encoding: .utf8) else { return [] }
+        var result = Set<String>()
+        for line in content.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { result.insert(trimmed.lowercased()) }
         }
-        let mb = Double(bytes) / 1_048_576.0
-        if mb >= 1.0 {
-            return String(format: "%.0f MB", mb)
+        return result
+    }
+
+    private func readCloudZipFromStub(at appPath: String) -> String? {
+        let envPath = "\(appPath)/Contents/Resources/archived-meta.env"
+        guard let content = try? String(contentsOfFile: envPath, encoding: .utf8) else { return nil }
+        for line in content.components(separatedBy: .newlines) {
+            if line.hasPrefix("CLOUD_ZIP=") {
+                var raw = String(line.dropFirst("CLOUD_ZIP=".count))
+                raw = raw.replacingOccurrences(of: "\\ ", with: " ")
+                raw = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                return raw
+            }
         }
-        return "< 1 MB"
+        return nil
+    }
+
+    /// Returns true if the archived .zip still occupies physical local SSD blocks (iCloud upload/eviction pending).
+    private func isArchiveStillLocal(cloudZipPath: String?) -> Bool {
+        guard let path = cloudZipPath, !path.isEmpty else { return false }
+        var st = stat()
+        if stat(path, &st) == 0 {
+            return st.st_blocks > 0
+        }
+        return false
     }
 
     func loadSizesAsync() {
@@ -628,7 +796,8 @@ final class ArchiverStore: ObservableObject {
         self.finderQuickActionEnabled = fm.fileExists(atPath: quickActionURL.path)
 
         let eligibleMap = readEligibleMap()
-        let archivedSizes = readArchivedSizesMB()
+        let archivedReg = readArchivedRegistry()
+        let needsApprovalSet = readNeedsApprovalSet()
         let runningPaths = runningAppPaths()
         var byKey: [String: AppEntry] = [:]
 
@@ -646,6 +815,10 @@ final class ArchiverStore: ObservableObject {
                 let disp = name.replacingOccurrences(of: ".app", with: "")
                 let running = !archived && runningPaths.contains(fullPath.lowercased())
 
+                let regMeta = archivedReg[key]
+                let zipPath = regMeta?.cloudZipPath ?? (archived ? readCloudZipFromStub(at: fullPath) : nil)
+                let stillLocal = archived ? isArchiveStillLocal(cloudZipPath: zipPath) : false
+
                 byKey[key] = AppEntry(
                     id: key,
                     bundleName: name,
@@ -653,14 +826,16 @@ final class ArchiverStore: ObservableObject {
                     appPath: fullPath,
                     isSystemProtected: sysProtected,
                     isArchived: archived,
+                    isUploadingToICloud: stillLocal,
+                    needsApproval: !archived && needsApprovalSet.contains(key),
                     isEligible: !sysProtected && (archived || eligibleMap[key] != nil),
-                    sizeBytes: archived ? (archivedSizes[key] ?? 0) : 0,
+                    sizeBytes: archived ? (regMeta?.sizeBytes ?? 0) : 0,
                     isRunning: running
                 )
             }
         }
 
-        // 2. Scan System & Utilities apps (always protected)
+        // 2. Scan System & Utilities apps (always locked)
         for dir in ["/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities"] {
             if let items = try? fm.contentsOfDirectory(atPath: dir) {
                 for name in items where name.hasSuffix(".app") || name.hasSuffix(".bundle") {
@@ -677,6 +852,8 @@ final class ArchiverStore: ObservableObject {
                         appPath: fullPath,
                         isSystemProtected: true,
                         isArchived: false,
+                        isUploadingToICloud: false,
+                        needsApproval: false,
                         isEligible: false,
                         sizeBytes: 0,
                         isRunning: false
@@ -685,7 +862,7 @@ final class ArchiverStore: ObservableObject {
             }
         }
 
-        // 3. Any remaining manual eligible entries
+        // 3. Preserve any eligible entries not currently present in /Applications
         for (key, storedName) in eligibleMap {
             if byKey[key] != nil { continue }
             let cleanDisp = storedName.replacingOccurrences(of: ".app", with: "")
@@ -696,6 +873,8 @@ final class ArchiverStore: ObservableObject {
                 appPath: nil,
                 isSystemProtected: false,
                 isArchived: false,
+                isUploadingToICloud: false,
+                needsApproval: false,
                 isEligible: true,
                 sizeBytes: 0,
                 isRunning: false
@@ -705,8 +884,53 @@ final class ArchiverStore: ObservableObject {
         self.entries = byKey.values.sorted {
             $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending
         }
+        // Prune stale selections
+        let validIds = Set(self.entries.map { $0.id })
+        self.selectedAppIds = self.selectedAppIds.intersection(validIds)
+
         loadSizesAsync()
+
+        // If any offloaded .zip still occupies local blocks, silently attempt eviction (debounced 60s)
+        if uploadingCount > 0 && isICloudAvailable && !isBackgroundEvictRunning
+            && Date().timeIntervalSince(lastEvictAttempt) > 60 {
+            triggerSilentEvict(showBanner: false)
+        }
     }
+
+    func triggerSilentEvict(showBanner: Bool) {
+        guard !isBackgroundEvictRunning else { return }
+        isBackgroundEvictRunning = true
+        lastEvictAttempt = Date()
+        let script = engineScriptPath
+
+        Task.detached(priority: .utility) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/bin/bash")
+            proc.arguments = [script, "evict"]
+            let pipe = Pipe()
+            proc.standardOutput = pipe
+            proc.standardError = pipe
+            do {
+                try proc.run()
+                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                proc.waitUntilExit()
+                let out = (String(data: data, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                await MainActor.run {
+                    self.isBackgroundEvictRunning = false
+                    if showBanner {
+                        self.setBanner(.info, title: out.isEmpty ? "Eviction check completed." : out)
+                    }
+                    self.reload()
+                }
+            } catch {
+                await MainActor.run {
+                    self.isBackgroundEvictRunning = false
+                }
+            }
+        }
+    }
+
+    // MARK: - Eligibility & App Selection
 
     func setEligible(_ entry: AppEntry, _ enabled: Bool) {
         guard !entry.isSystemProtected else { return }
@@ -716,13 +940,16 @@ final class ArchiverStore: ObservableObject {
             let removedName = entries[idx].displayName
             entries.remove(at: idx)
             writeEligibleList()
-            statusMessage = "Removed from eligible list: \(removedName)"
+            setBanner(.info, title: "Removed \(removedName) from eligible apps.")
             return
         }
         writeEligibleList()
-        statusMessage = enabled
-            ? "Marked as eligible for archiving: \(entry.displayName)"
-            : "Protected from archiving: \(entry.displayName)"
+    }
+
+    func setEligibleForSelection(_ enabled: Bool) {
+        for entry in selectedEntries where !entry.isSystemProtected && !entry.isArchived {
+            setEligible(entry, enabled)
+        }
     }
 
     func addByName(_ rawName: String) {
@@ -733,7 +960,7 @@ final class ArchiverStore: ObservableObject {
         if isSystemApp(name: canonical, path: nil) {
             let alert = NSAlert()
             alert.messageText = "System App Protected"
-            alert.informativeText = "\(canonical) is a protected macOS System app and cannot be added as archivable."
+            alert.informativeText = "\(canonical) is a protected macOS System app and cannot be offloaded."
             alert.alertStyle = .informational
             alert.addButton(withTitle: "OK")
             alert.runModal()
@@ -742,12 +969,12 @@ final class ArchiverStore: ObservableObject {
 
         if let idx = entries.firstIndex(where: { $0.id == key }) {
             if entries[idx].isSystemProtected {
-                statusMessage = "\(entries[idx].displayName) is a protected System app."
+                setBanner(.warning, title: "\(entries[idx].displayName) is a System app and cannot be offloaded.")
                 return
             }
             entries[idx].isEligible = true
             writeEligibleList()
-            statusMessage = "Marked as eligible for archiving: \(entries[idx].displayName)"
+            setBanner(.success, title: "\(entries[idx].displayName) marked as eligible to offload.")
             return
         }
 
@@ -763,18 +990,20 @@ final class ArchiverStore: ObservableObject {
             appPath: foundPath,
             isSystemProtected: false,
             isArchived: false,
+            isUploadingToICloud: false,
+            needsApproval: false,
             isEligible: true,
             sizeBytes: 0,
             isRunning: false
         ))
         entries.sort { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
         writeEligibleList()
-        statusMessage = "Added as eligible for archiving: \(display)"
+        setBanner(.success, title: "Added \(display) to eligible apps.")
     }
 
     func pickAppFromDisk() {
         let panel = NSOpenPanel()
-        panel.title = "Choose application to mark as eligible for archiving"
+        panel.title = "Choose applications eligible to offload"
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = true
@@ -788,25 +1017,27 @@ final class ArchiverStore: ObservableObject {
         }
     }
 
-    func revealListInFinder() {
-        NSWorkspace.shared.activateFileViewerSelecting([eligibleListURL])
+    func revealInFinder(_ entry: AppEntry) {
+        guard let path = entry.appPath else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     }
 
-    func runArchiver(action: String, entry: AppEntry) {
-        guard busyAppId == nil && !isBatchRunning else { return }
+    // MARK: - Single App Offload / Restore
+
+    func runSingleAction(action: String, entry: AppEntry) {
+        guard !isBusy else { return }
         if action == "archive" && entry.isSystemProtected { return }
 
         if action == "archive", let path = entry.appPath, let runningApp = findRunningApp(at: path) {
             let alert = NSAlert()
             alert.messageText = "\(entry.displayName) is currently running"
-            alert.informativeText = "Please quit \(entry.displayName) before offloading it to iCloud Drive."
+            alert.informativeText = "Quit \(entry.displayName) before offloading it to iCloud Drive."
             alert.alertStyle = .informational
-            alert.addButton(withTitle: "Quit & Archive")
+            alert.addButton(withTitle: "Quit & Offload")
             alert.addButton(withTitle: "Cancel")
 
-            let resp = alert.runModal()
-            if resp != .alertFirstButtonReturn {
-                statusMessage = "Cancelled (\(entry.displayName) is still running)."
+            if alert.runModal() != .alertFirstButtonReturn {
+                setBanner(.info, title: "Cancelled — \(entry.displayName) is still running.")
                 return
             }
 
@@ -818,7 +1049,7 @@ final class ArchiverStore: ObservableObject {
             if !runningApp.isTerminated {
                 let failAlert = NSAlert()
                 failAlert.messageText = "Could not quit \(entry.displayName)"
-                failAlert.informativeText = "Please quit the app manually (⌘Q) and try archiving again."
+                failAlert.informativeText = "Please quit the app manually (⌘Q) and try offloading again."
                 failAlert.alertStyle = .warning
                 failAlert.addButton(withTitle: "OK")
                 failAlert.runModal()
@@ -827,12 +1058,16 @@ final class ArchiverStore: ObservableObject {
         }
 
         busyAppId = entry.id
-        statusMessage = action == "archive"
-            ? "Archiving \(entry.displayName) to iCloud Drive..."
-            : "Restoring \(entry.displayName) from iCloud Drive..."
+        progressCurrent = 0
+        progressTotal = 0
+        progressText = action == "archive"
+            ? "Offloading \(entry.displayName) to iCloud Drive…"
+            : "Restoring \(entry.displayName) from iCloud Drive…"
+        clearBanner()
 
         let script = engineScriptPath
         let bundle = entry.bundleName
+        let displayName = entry.displayName
 
         Task.detached(priority: .userInitiated) {
             let proc = Process()
@@ -848,98 +1083,93 @@ final class ArchiverStore: ObservableObject {
                 let data = pipe.fileHandleForReading.readDataToEndOfFile()
                 proc.waitUntilExit()
                 let out = String(data: data, encoding: .utf8) ?? ""
+                let lines = out.components(separatedBy: .newlines)
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
                 let exitCode = proc.terminationStatus
 
                 await MainActor.run {
                     self.busyAppId = nil
+                    self.progressText = ""
                     self.reload()
                     if exitCode == 0 {
-                        let lastLine = out.components(separatedBy: .newlines).reversed().first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? ""
-                        self.statusMessage = lastLine.isEmpty
-                            ? (action == "archive" ? "\(entry.displayName) archived to iCloud Drive!" : "\(entry.displayName) restored!")
-                            : lastLine
+                        let title = action == "archive"
+                            ? "\(displayName) offloaded to iCloud Drive."
+                            : "\(displayName) restored to /Applications."
+                        self.setBanner(.success, title: title, details: lines)
                     } else {
-                        let lastLine = out.components(separatedBy: .newlines).reversed().first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) ?? "Failed (exit code \(exitCode))"
-                        self.statusMessage = "Error: \(lastLine)"
+                        let reason = lines.last ?? "Process exited with code \(exitCode)."
+                        self.setBanner(.error, title: "Could not \(action == "archive" ? "offload" : "restore") \(displayName): \(reason)", details: lines)
                     }
                 }
             } catch {
                 await MainActor.run {
                     self.busyAppId = nil
-                    self.statusMessage = "Engine error: \(error.localizedDescription)"
+                    self.progressText = ""
+                    self.setBanner(.error, title: "Engine error: \(error.localizedDescription)")
                 }
             }
         }
     }
 
-    func runArchiveNow() {
-        guard busyAppId == nil && !isBatchRunning else { return }
+    // MARK: - Batch Offload (All Eligible or Specific Selection)
 
+    func runOffloadNow() {
         reload()
-        let archivables = entries.filter { $0.isEligible && !$0.isArchived && !$0.isSystemProtected && $0.appPath != nil }
-        guard !archivables.isEmpty else {
-            statusMessage = "No eligible apps to archive."
+        let eligible = entries.filter { $0.isEligible && !$0.isArchived && !$0.isSystemProtected && $0.appPath != nil }
+        runOffloadBatch(eligible)
+    }
+
+    func runOffloadSelected() {
+        let targets = selectedEntries.filter { !$0.isArchived && !$0.isSystemProtected && $0.appPath != nil }
+        guard !targets.isEmpty else { return }
+        runOffloadBatch(targets)
+    }
+
+    func runRestoreSelected() {
+        let targets = selectedEntries.filter { $0.isArchived && $0.appPath != nil }
+        guard let first = targets.first else { return }
+        runSingleAction(action: "restore", entry: first)
+    }
+
+    func runOffloadBatch(_ candidates: [AppEntry]) {
+        guard !isBusy else { return }
+        guard !candidates.isEmpty else {
+            setBanner(.info, title: "No eligible apps to offload.")
             return
         }
 
-        let openApps = archivables.filter { $0.isRunning }
-        let closedApps = archivables.filter { !$0.isRunning }
+        let openApps = candidates.filter { $0.isRunning }
+        let closedApps = candidates.filter { !$0.isRunning }
         var queue = closedApps
 
         if !openApps.isEmpty {
             let namesList = openApps.map { "• \($0.displayName)" }.joined(separator: "\n")
             let alert = NSAlert()
             alert.messageText = "Running Apps Detected"
-            alert.informativeText = "The following eligible apps are currently running and must be closed before archiving:\n\n\(namesList)"
+            alert.informativeText = "The following apps are currently open and must be quit before offloading:\n\n\(namesList)"
             alert.alertStyle = .informational
 
             if !closedApps.isEmpty {
-                alert.addButton(withTitle: "Skip Running & Archive \(closedApps.count)")
-                alert.addButton(withTitle: "Quit All & Archive \(archivables.count)")
+                alert.addButton(withTitle: "Skip Running & Offload \(closedApps.count)")
+                alert.addButton(withTitle: "Quit All & Offload \(candidates.count)")
                 alert.addButton(withTitle: "Cancel")
                 let resp = alert.runModal()
                 if resp == .alertThirdButtonReturn {
-                    statusMessage = "Batch archive cancelled."
+                    setBanner(.info, title: "Offload cancelled.")
                     return
                 } else if resp == .alertSecondButtonReturn {
-                    for entry in openApps {
-                        if let p = entry.appPath, let ra = findRunningApp(at: p) {
-                            ra.terminate()
-                        }
-                    }
-                    let deadline = Date().addingTimeInterval(3.0)
-                    while Date() < deadline {
-                        let stillOpen = openApps.contains { entry in
-                            guard let p = entry.appPath else { return false }
-                            return findRunningApp(at: p) != nil
-                        }
-                        if !stillOpen { break }
-                        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-                    }
-                    queue = archivables
+                    quitApps(openApps)
+                    queue = candidates
                 }
             } else {
-                alert.addButton(withTitle: "Quit & Archive (\(openApps.count))")
+                alert.addButton(withTitle: "Quit & Offload (\(openApps.count))")
                 alert.addButton(withTitle: "Cancel")
-                let resp = alert.runModal()
-                if resp != .alertFirstButtonReturn {
-                    statusMessage = "Cancelled (please quit running apps first)."
+                if alert.runModal() != .alertFirstButtonReturn {
+                    setBanner(.info, title: "Cancelled — quit running apps first.")
                     return
                 }
-                for entry in openApps {
-                    if let p = entry.appPath, let ra = findRunningApp(at: p) {
-                        ra.terminate()
-                    }
-                }
-                let deadline = Date().addingTimeInterval(3.0)
-                while Date() < deadline {
-                    let stillOpen = openApps.contains { entry in
-                        guard let p = entry.appPath else { return false }
-                        return findRunningApp(at: p) != nil
-                    }
-                    if !stillOpen { break }
-                    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
-                }
+                quitApps(openApps)
                 queue = openApps
             }
         }
@@ -948,10 +1178,14 @@ final class ArchiverStore: ObservableObject {
         guard !bundleNames.isEmpty else { return }
 
         isBatchRunning = true
-        statusMessage = "Starting archive queue for \(bundleNames.count) app(s)..."
+        progressCurrent = 0
+        progressTotal = bundleNames.count
+        progressText = "Preparing to offload \(bundleNames.count) app\(bundleNames.count == 1 ? "" : "s")…"
+        clearBanner()
 
         let script = engineScriptPath
         let args = [script, "archive-batch"] + bundleNames
+        let expectedTotal = bundleNames.count
 
         Task.detached(priority: .userInitiated) {
             let proc = Process()
@@ -961,17 +1195,46 @@ final class ArchiverStore: ObservableObject {
             proc.standardOutput = pipe
             proc.standardError = pipe
 
+            let buffer = SyncLineBuffer()
+            let regex = try? NSRegularExpression(pattern: #"^\[(\d+)/(\d+)\]\s*(.+)$"#)
+
             let handle = pipe.fileHandleForReading
             handle.readabilityHandler = { fh in
                 let chunk = fh.availableData
                 guard !chunk.isEmpty, let text = String(data: chunk, encoding: .utf8) else { return }
-                let lines = text.components(separatedBy: .newlines)
+                let newLines = text.components(separatedBy: .newlines)
                     .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                     .filter { !$0.isEmpty }
-                if let latest = lines.last {
-                    Task { @MainActor in
-                        self.statusMessage = latest
+                guard !newLines.isEmpty else { return }
+
+                buffer.append(newLines)
+
+                var parsedCur: Int? = nil
+                var parsedTot: Int? = nil
+                var latestMsg = newLines.last ?? ""
+
+                for line in newLines {
+                    if let re = regex,
+                       let m = re.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+                       let r1 = Range(m.range(at: 1), in: line),
+                       let r2 = Range(m.range(at: 2), in: line),
+                       let r3 = Range(m.range(at: 3), in: line),
+                       let c = Int(line[r1]), let t = Int(line[r2]) {
+                        parsedCur = c
+                        parsedTot = t
+                        latestMsg = String(line[r3])
                     }
+                }
+
+                let curSnapshot = parsedCur
+                let totSnapshot = parsedTot
+                let msgSnapshot = latestMsg
+                Task { @MainActor in
+                    if let c = curSnapshot, let t = totSnapshot {
+                        self.progressCurrent = c
+                        self.progressTotal = t
+                    }
+                    self.progressText = msgSnapshot
                 }
             }
 
@@ -979,22 +1242,91 @@ final class ArchiverStore: ObservableObject {
                 try proc.run()
                 proc.waitUntilExit()
                 handle.readabilityHandler = nil
+
+                let tailData = handle.readDataToEndOfFile()
+                if !tailData.isEmpty, let tailText = String(data: tailData, encoding: .utf8) {
+                    let tailLines = tailText.components(separatedBy: .newlines)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    buffer.append(tailLines)
+                }
+
+                let exitCode = proc.terminationStatus
+                let finalLines = buffer.snapshot()
+
                 await MainActor.run {
                     self.isBatchRunning = false
+                    self.progressCurrent = expectedTotal
+                    self.progressText = ""
                     self.reload()
+
+                    let summaryLine = finalLines.reversed().first(where: { $0.hasPrefix("Batch complete:") })
+                    let hasWarnings = finalLines.contains(where: {
+                        $0.contains("WARNING:") || $0.contains("Skipped") || $0.contains("Not archived:") || $0.contains("Failed")
+                    })
+
+                    if exitCode != 0 {
+                        let errMsg = finalLines.last ?? "Offload queue failed (exit code \(exitCode))."
+                        self.setBanner(.error, title: errMsg, details: finalLines)
+                    } else if let summary = summaryLine {
+                        let friendly = summary.replacingOccurrences(of: "archived", with: "offloaded")
+                        self.setBanner(hasWarnings ? .warning : .success, title: friendly, details: finalLines)
+                    } else {
+                        self.setBanner(.success, title: "Offload queue finished.", details: finalLines)
+                    }
                 }
             } catch {
                 handle.readabilityHandler = nil
                 await MainActor.run {
                     self.isBatchRunning = false
-                    self.statusMessage = "Batch error: \(error.localizedDescription)"
+                    self.progressText = ""
+                    self.setBanner(.error, title: "Batch error: \(error.localizedDescription)")
                 }
             }
         }
     }
+
+    private func quitApps(_ apps: [AppEntry]) {
+        for entry in apps {
+            if let p = entry.appPath, let ra = findRunningApp(at: p) {
+                ra.terminate()
+            }
+        }
+        let deadline = Date().addingTimeInterval(3.0)
+        while Date() < deadline {
+            let stillOpen = apps.contains { entry in
+                guard let p = entry.appPath else { return false }
+                return findRunningApp(at: p) != nil
+            }
+            if !stillOpen { break }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+    }
 }
 
-// MARK: - Views
+// MARK: - Reusable Accessible Components (Fase 3 — High Contrast >= 4.5:1)
+
+struct StatusPill: View {
+    let label: String
+    let dotColor: Color
+    var compact: Bool = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: compact ? 6 : 7, height: compact ? 6 : 7)
+                .accessibilityHidden(true)
+            Text(label)
+                .font(compact ? .caption2.weight(.medium) : .caption.weight(.medium))
+                .foregroundColor(.primary)
+        }
+        .padding(.horizontal, compact ? 6 : 9)
+        .padding(.vertical, compact ? 2 : 3)
+        .background(Capsule().fill(dotColor.opacity(0.15)))
+        .accessibilityElement(children: .combine)
+    }
+}
 
 struct AppIconView: View {
     let path: String?
@@ -1013,15 +1345,15 @@ struct AppIconView: View {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: path))
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 30, height: 30)
-                    .opacity((isArchived && !baked) ? 0.65 : 1.0)
+                    .frame(width: 32, height: 32)
+                    .opacity((isArchived && !baked) ? 0.55 : 1.0)
             } else {
                 Image(systemName: "app.dashed")
                     .resizable()
                     .scaledToFit()
                     .frame(width: 24, height: 24)
                     .foregroundColor(.secondary)
-                    .frame(width: 30, height: 30)
+                    .frame(width: 32, height: 32)
             }
 
             if isArchived && !baked {
@@ -1033,145 +1365,195 @@ struct AppIconView: View {
                     .offset(x: 3, y: 3)
             }
         }
+        .accessibilityHidden(true)
     }
 }
+
+// MARK: - Main Content View
 
 struct ContentView: View {
     @ObservedObject var store: ArchiverStore
 
     var body: some View {
         VStack(spacing: 0) {
+            // 1. iCloud Drive Disabled Warning with Direct System Settings Button
             if !store.isICloudAvailable {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Image(systemName: "exclamationmark.icloud.fill")
                         .foregroundColor(.orange)
-                    Text("iCloud Drive is disabled. Enable iCloud Drive in System Settings → Apple Account → iCloud to offload apps.")
-                        .font(.caption)
+                        .accessibilityHidden(true)
+                    Text("iCloud Drive is turned off. Enable it to offload and restore apps.")
+                        .font(.callout)
                     Spacer()
+                    Button("Open iCloud Settings") {
+                        store.openICloudSettings()
+                    }
+                    .controlSize(.small)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
                 .background(Color.orange.opacity(0.14))
                 Divider()
             }
 
-            // Header
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text("OUA")
-                                .font(.custom("Avenir Next Heavy Italic", size: 27))
-                                .tracking(0.8)
-                            Text("Offload Unused Apps")
-                                .font(.custom("Avenir Next Medium Italic", size: 13))
+            // 2. Hero Storage Metric + Primary Action + Clickable Auto-Offload Summary
+            HStack(alignment: .center, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("OUA")
+                            .font(.custom("Avenir Next Heavy Italic", size: 22))
+                            .tracking(0.6)
+                            .foregroundColor(.secondary)
+                            .accessibilityHidden(true)
+
+                        Text(heroFreedText)
+                            .font(.title2.weight(.bold))
+                            .foregroundColor(.primary)
+
+                        if store.potentialOffloadBytes > 0 {
+                            Text("+ \(store.formatBytes(store.potentialOffloadBytes)) available")
+                                .font(.callout.weight(.medium))
                                 .foregroundColor(.secondary)
                         }
-                        Text("System apps are always protected. Toggle which apps are eligible to offload to iCloud Drive (\(store.autoOffloadDays)-day rule or Archive Now).")
+                    }
+
+                    HStack(spacing: 10) {
+                        Text(heroSubtitle)
                             .font(.caption)
                             .foregroundColor(.secondary)
-                    }
-                    Spacer()
-                    HStack(spacing: 8) {
-                        StatBadge(title: "Eligible", count: store.eligibleLocalCount, color: .orange)
-                        StatBadge(title: "In iCloud", count: store.archivedCount, color: .blue)
-                        StatBadge(title: "Protected", count: store.protectedCount, color: .green)
-                    }
-                }
 
-                HStack(spacing: 10) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundColor(.secondary)
-                        TextField("Search applications...", text: $store.searchText)
-                            .textFieldStyle(.plain)
-                        if !store.searchText.isEmpty {
-                            Button {
-                                store.searchText = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(.secondary)
+                        Button {
+                            store.onOpenSettings?()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: store.autoScheduleEnabled ? "clock.badge.checkmark" : "clock")
+                                    .font(.caption2)
+                                Text(store.autoOffloadSummary)
+                                    .font(.caption.weight(.medium))
                             }
-                            .buttonStyle(.plain)
+                            .foregroundColor(.primary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(store.autoOffloadSummary). Open Settings to change.")
+                        .help("Click to open OUA Settings (⌘,)")
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.gray.opacity(0.25), lineWidth: 1))
-
-                    Picker("", selection: $store.filterMode) {
-                        ForEach(FilterMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 310)
-
-                    Picker("", selection: $store.sortMode) {
-                        ForEach(SortMode.allCases) { s in
-                            Text(s.rawValue).tag(s)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 135)
                 }
 
-                // Quick batch action bar + Auto-Offload days selector + Daily Schedule toggle
-                HStack(spacing: 12) {
-                    Button {
-                        store.runArchiveNow()
-                    } label: {
-                        Label("Archive Now (\(store.eligibleLocalCount))", systemImage: "icloud.and.arrow.up")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(store.isBatchRunning || store.busyAppId != nil || store.eligibleLocalCount == 0 || !store.isICloudAvailable)
+                Spacer()
 
-                    if store.isBatchRunning {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-
-                    Spacer()
-
-                    HStack(spacing: 8) {
-                        Toggle(isOn: Binding(
-                            get: { store.autoScheduleEnabled },
-                            set: { newVal in store.setAutoSchedule(newVal) }
-                        )) {
-                            Text("Auto-Offload")
-                                .font(.caption.weight(.medium))
-                                .foregroundColor(.secondary)
-                        }
-                        .toggleStyle(.switch)
-                        .controlSize(.mini)
-                        .help("Automatically checks at startup and every hour to offload eligible unused apps")
-
-                        Divider().frame(height: 16)
-
-                        Text("After:")
-                            .font(.caption.weight(.medium))
-                            .foregroundColor(.secondary)
-                        Picker("", selection: Binding(
-                            get: { store.autoOffloadDays },
-                            set: { newVal in store.setAutoOffloadDays(newVal) }
-                        )) {
-                            Text("1d").tag(1)
-                            Text("7d").tag(7)
-                            Text("30d").tag(30)
-                            Text("90d").tag(90)
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: 180)
-                    }
+                Button {
+                    store.runOffloadNow()
+                } label: {
+                    Label("Offload Now (\(store.eligibleLocalCount))", systemImage: "icloud.and.arrow.up")
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                .disabled(store.isBusy || store.eligibleLocalCount == 0 || !store.isICloudAvailable)
             }
-            .padding(14)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .background(Color(NSColor.windowBackgroundColor))
 
             Divider()
 
-            // List
+            // 3. Top Operation Progress / Result Banner (Fase 4 — never hidden in footer!)
+            if store.isBusy {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        if store.progressTotal > 0 {
+                            ProgressView(value: Double(store.progressCurrent), total: Double(store.progressTotal))
+                                .progressViewStyle(.linear)
+                                .frame(maxWidth: 220)
+                        } else {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+                        Text(store.progressText.isEmpty ? "Working…" : store.progressText)
+                            .font(.callout)
+                            .foregroundColor(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Spacer()
+                        if store.progressTotal > 0 {
+                            Text("\(store.progressCurrent) of \(store.progressTotal)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(Color.accentColor.opacity(0.08))
+                Divider()
+            } else if let kind = store.bannerKind, !store.bannerTitle.isEmpty {
+                HStack(spacing: 10) {
+                    Image(systemName: bannerIcon(kind))
+                        .foregroundColor(bannerColor(kind))
+                        .accessibilityHidden(true)
+                    Text(store.bannerTitle)
+                        .font(.callout)
+                        .foregroundColor(.primary)
+                        .lineLimit(2)
+                    Spacer()
+                    if !store.bannerDetails.isEmpty {
+                        Button("Show Details") {
+                            store.showingDetailsSheet = true
+                        }
+                        .controlSize(.small)
+                    }
+                    Button {
+                        store.clearBanner()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss message")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(bannerColor(kind).opacity(0.11))
+                Divider()
+            }
+
+            // 4. Filter & Sort Bar (clean, fully labeled for VoiceOver)
+            HStack(spacing: 12) {
+                Picker("Filter applications", selection: $store.filterMode) {
+                    ForEach(FilterMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 360)
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Text("Sort:")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Picker("Sort applications", selection: $store.sortMode) {
+                        ForEach(SortMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 140)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
+
+            Divider()
+
+            // 5. Application List with Multi-Selection & Context Menu
             if store.filteredEntries.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "tray")
@@ -1182,127 +1564,177 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List {
+                List(selection: $store.selectedAppIds) {
                     ForEach(store.filteredEntries) { entry in
                         AppRowView(entry: entry, store: store)
+                            .tag(entry.id)
+                            .contextMenu {
+                                rowContextMenu(for: entry)
+                            }
                     }
                 }
                 .listStyle(.inset(alternatesRowBackgrounds: true))
             }
-
-            Divider()
-
-            // Footer toolbar
-            HStack(spacing: 10) {
+        }
+        .frame(minWidth: 760, minHeight: 520)
+        .searchable(text: $store.searchText, placement: .toolbar, prompt: "Search apps")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
                 Button {
                     store.pickAppFromDisk()
                 } label: {
-                    Label("Add App...", systemImage: "plus.app")
+                    Label("Add App", systemImage: "plus")
                 }
-
-                Button {
-                    store.manualName = ""
-                    store.showingAddSheet = true
-                } label: {
-                    Label("Add by Name", systemImage: "text.badge.plus")
-                }
-
-                Divider().frame(height: 16)
-
-                Toggle(isOn: Binding(
-                    get: { store.finderQuickActionEnabled },
-                    set: { newVal in store.setFinderQuickAction(newVal) }
-                )) {
-                    Text("Finder Quick Action")
-                        .font(.caption.weight(.medium))
-                        .foregroundColor(.secondary)
-                }
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .help("Installs 'Offload with OUA' Quick Action. Enable it once via Finder: Right-click app → Quick Actions → Customize…")
-
-                Spacer()
-
-                if !store.statusMessage.isEmpty {
-                    Text(store.statusMessage)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-
-                Spacer()
+                .help("Choose an app from /Applications to allow offloading (⌘N)")
 
                 Button {
                     store.reload()
-                    store.statusMessage = "List refreshed."
                 } label: {
                     Label("Reload", systemImage: "arrow.clockwise")
                 }
+                .help("Refresh app list and iCloud status (⌘R)")
 
                 Button {
-                    store.revealListInFinder()
+                    store.onOpenSettings?()
                 } label: {
-                    Label("Open List", systemImage: "doc.text")
+                    Label("Settings", systemImage: "gearshape")
                 }
+                .help("Open OUA Settings (⌘,)")
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(Color(NSColor.windowBackgroundColor))
         }
-        .frame(minWidth: 780, minHeight: 540)
-        .sheet(isPresented: $store.showingAddSheet) {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Add Eligible App by Name")
-                    .font(.headline)
-                Text("Enter the app name (with or without .app). Example: Blender or CapCut.app")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                TextField("Application name", text: $store.manualName)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit {
-                        if !store.manualName.trimmingCharacters(in: .whitespaces).isEmpty {
-                            store.addByName(store.manualName)
-                            store.showingAddSheet = false
-                        }
-                    }
+        .sheet(isPresented: $store.showingDetailsSheet) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack {
+                    Text("Operation Details")
+                        .font(.headline)
                     Spacer()
-                    Button("Cancel") {
-                        store.showingAddSheet = false
-                    }
-                    .keyboardShortcut(.cancelAction)
-
-                    Button("Add") {
-                        store.addByName(store.manualName)
-                        store.showingAddSheet = false
+                    Button("Done") {
+                        store.showingDetailsSheet = false
                     }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(store.manualName.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                Text(store.bannerTitle)
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(store.bannerDetails.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.system(.caption, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .padding(10)
+                }
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.textBackgroundColor)))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.gray.opacity(0.2), lineWidth: 1))
+            }
+            .padding(18)
+            .frame(width: 520, height: 340)
+        }
+    }
+
+    private var heroFreedText: String {
+        if store.freedBytes > 0 {
+            return "\(store.formatBytes(store.freedBytes)) freed"
+        }
+        return "0 MB freed"
+    }
+
+    private var heroSubtitle: String {
+        var parts: [String] = []
+        if store.archivedCount > 0 {
+            parts.append("\(store.archivedCount) in iCloud")
+        }
+        if store.uploadingCount > 0 {
+            parts.append("\(store.uploadingCount) uploading to iCloud")
+        }
+        if store.eligibleLocalCount > 0 {
+            parts.append("\(store.eligibleLocalCount) eligible")
+        }
+        if parts.isEmpty {
+            return "System apps stay locked. Toggle apps below to allow offloading."
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func bannerIcon(_ kind: BannerKind) -> String {
+        switch kind {
+        case .info: return "info.circle.fill"
+        case .success: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
+        case .error: return "xmark.octagon.fill"
+        }
+    }
+
+    private func bannerColor(_ kind: BannerKind) -> Color {
+        switch kind {
+        case .info: return .blue
+        case .success: return .green
+        case .warning: return .orange
+        case .error: return .red
+        }
+    }
+
+    @ViewBuilder
+    private func rowContextMenu(for entry: AppEntry) -> some View {
+        let targets: [AppEntry] = store.selectedAppIds.contains(entry.id) && store.selectedEntries.count > 1
+            ? store.selectedEntries
+            : [entry]
+
+        let offloadable = targets.filter { !$0.isSystemProtected && !$0.isArchived && $0.appPath != nil }
+        let restorable = targets.filter { $0.isArchived && $0.appPath != nil }
+
+        if !offloadable.isEmpty {
+            Button(offloadable.count == 1 ? "Offload \(offloadable[0].displayName)" : "Offload \(offloadable.count) Apps") {
+                if offloadable.count == 1 {
+                    store.runSingleAction(action: "archive", entry: offloadable[0])
+                } else {
+                    store.runOffloadBatch(offloadable)
                 }
             }
-            .padding(20)
-            .frame(width: 400)
+            .disabled(store.isBusy || !store.isICloudAvailable)
+        }
+
+        if restorable.count == 1 {
+            Button("Restore \(restorable[0].displayName)") {
+                store.runSingleAction(action: "restore", entry: restorable[0])
+            }
+            .disabled(store.isBusy)
+        }
+
+        if !entry.isSystemProtected && !entry.isArchived {
+            Divider()
+            if entry.isEligible {
+                Button("Keep on Mac") {
+                    if targets.count > 1 {
+                        store.setEligibleForSelection(false)
+                    } else {
+                        store.setEligible(entry, false)
+                    }
+                }
+            } else {
+                Button("Allow Offloading") {
+                    if targets.count > 1 {
+                        store.setEligibleForSelection(true)
+                    } else {
+                        store.setEligible(entry, true)
+                    }
+                }
+            }
+        }
+
+        if entry.appPath != nil {
+            Divider()
+            Button("Reveal in Finder") {
+                store.revealInFinder(entry)
+            }
         }
     }
 }
 
-struct StatBadge: View {
-    let title: String
-    let count: Int
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text("\(title): \(count)")
-                .font(.caption.weight(.medium))
-        }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(Capsule().fill(color.opacity(0.12)))
-    }
-}
+// MARK: - App Row View
 
 struct AppRowView: View {
     let entry: AppEntry
@@ -1312,32 +1744,16 @@ struct AppRowView: View {
         HStack(spacing: 12) {
             AppIconView(path: entry.appPath, isArchived: entry.isArchived)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(entry.displayName)
                         .font(.body.weight(.medium))
-                    if entry.isSystemProtected {
-                        Text("System")
-                            .font(.caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.gray.opacity(0.18)))
-                            .foregroundColor(.secondary)
-                    } else if entry.appPath == nil {
-                        Text("Manual")
-                            .font(.caption2)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.purple.opacity(0.15)))
-                            .foregroundColor(.purple)
-                    }
+
                     if entry.isRunning && entry.isEligible && !entry.isArchived {
-                        Text("Running")
-                            .font(.caption2.weight(.medium))
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.red.opacity(0.15)))
-                            .foregroundColor(.red)
+                        StatusPill(label: "Running", dotColor: .red, compact: true)
+                    }
+                    if entry.needsApproval && !entry.isArchived {
+                        StatusPill(label: "Needs approval", dotColor: .orange, compact: true)
                     }
                 }
             }
@@ -1349,31 +1765,22 @@ struct AppRowView: View {
                 Text(sizeText)
                     .font(.caption.monospacedDigit())
                     .foregroundColor(.secondary)
-                    .frame(width: 62, alignment: .trailing)
+                    .frame(width: 68, alignment: .trailing)
             }
 
-            // Status pill
+            // High-contrast Status Pill (>= 4.5:1 via .primary text + colored indicator dot)
             if entry.isArchived {
-                Text("In iCloud")
-                    .font(.caption.weight(.medium))
-                    .foregroundColor(.blue)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.blue.opacity(0.12)))
+                if entry.isUploadingToICloud {
+                    StatusPill(label: "Uploading to iCloud", dotColor: .orange)
+                } else {
+                    StatusPill(label: "In iCloud", dotColor: .blue)
+                }
+            } else if entry.isSystemProtected {
+                StatusPill(label: "System", dotColor: .gray)
             } else if entry.isEligible {
-                Text("Eligible")
-                    .font(.caption.weight(.medium))
-                    .foregroundColor(.orange)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.orange.opacity(0.12)))
+                StatusPill(label: "Eligible", dotColor: .orange)
             } else {
-                Text("Protected")
-                    .font(.caption.weight(.medium))
-                    .foregroundColor(.green)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.green.opacity(0.12)))
+                StatusPill(label: "Keep on Mac", dotColor: .green)
             }
 
             // Action button for /Applications user apps
@@ -1382,19 +1789,23 @@ struct AppRowView: View {
                     ProgressView()
                         .controlSize(.small)
                         .frame(width: 78)
+                        .accessibilityLabel("Processing \(entry.displayName)")
                 } else if entry.isArchived {
                     Button("Restore") {
-                        store.runArchiver(action: "restore", entry: entry)
+                        store.runSingleAction(action: "restore", entry: entry)
                     }
                     .controlSize(.small)
                     .frame(width: 78)
+                    .disabled(store.isBusy)
+                    .accessibilityLabel("Restore \(entry.displayName) from iCloud")
                 } else if entry.isEligible {
-                    Button("Archive") {
-                        store.runArchiver(action: "archive", entry: entry)
+                    Button("Offload") {
+                        store.runSingleAction(action: "archive", entry: entry)
                     }
                     .controlSize(.small)
                     .frame(width: 78)
-                    .disabled(!store.isICloudAvailable)
+                    .disabled(store.isBusy || !store.isICloudAvailable)
+                    .accessibilityLabel("Offload \(entry.displayName) to iCloud")
                 } else {
                     Spacer().frame(width: 78)
                 }
@@ -1402,48 +1813,122 @@ struct AppRowView: View {
                 Spacer().frame(width: 78)
             }
 
-            // Opt-in eligibility switch (or lock icon for protected System apps)
+            // Opt-in eligibility toggle (or lock icon for System apps)
             if entry.isSystemProtected {
                 Image(systemName: "lock.fill")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
-                    .frame(width: 38, alignment: .center)
-                    .help("System apps are always protected by default")
+                    .frame(width: 40, alignment: .center)
+                    .accessibilityLabel("\(entry.displayName) is a protected System app")
+                    .help("System apps are always kept on your Mac")
             } else {
-                Toggle("", isOn: Binding(
+                Toggle("Allow offloading \(entry.displayName)", isOn: Binding(
                     get: { entry.isEligible },
                     set: { newVal in store.setEligible(entry, newVal) }
                 ))
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .labelsHidden()
-                .disabled(entry.isArchived)
-                .help(entry.isEligible ? "Disable archiving (protect app)" : "Enable archiving for this app")
+                .disabled(entry.isArchived || store.isBusy)
+                .help(entry.isEligible ? "Switch off to keep on Mac" : "Switch on to allow offloading")
             }
         }
         .padding(.vertical, 3)
     }
 }
 
-// MARK: - App Delegate & Main
+// MARK: - Native Settings Window (⌘,)
+
+struct SettingsView: View {
+    @ObservedObject var store: ArchiverStore
+
+    var body: some View {
+        Form {
+            Section("Automatic Offloading") {
+                Toggle("Enable Auto-Offload", isOn: Binding(
+                    get: { store.autoScheduleEnabled },
+                    set: { newVal in store.setAutoSchedule(newVal) }
+                ))
+                .controlSize(.small)
+
+                Picker("Offload after inactivity", selection: Binding(
+                    get: { store.autoOffloadDays },
+                    set: { newVal in store.setAutoOffloadDays(newVal) }
+                )) {
+                    ForEach(ArchiverStore.allowedDays, id: \.self) { days in
+                        Text(store.dayLabel(days)).tag(days)
+                    }
+                }
+                .pickerStyle(.menu)
+
+                Text("Checks silently at startup (+60 s delay) and every hour in low-priority background mode, and evicts finished iCloud uploads to free SSD space.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            Section("Finder Integration") {
+                Toggle("Install \"Offload with OUA\" Quick Action", isOn: Binding(
+                    get: { store.finderQuickActionEnabled },
+                    set: { newVal in store.setFinderQuickAction(newVal) }
+                ))
+                .controlSize(.small)
+
+                Text("After enabling, right-click any app in /Applications → Quick Actions → Customize… and check \"Offload with OUA\" once.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            Section("iCloud Storage") {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Free Local iCloud Copies")
+                            .font(.body)
+                        Text("Requests macOS to evict already-uploaded app archives from your internal SSD.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button("Evict Now") {
+                        store.triggerSilentEvict(showBanner: true)
+                    }
+                    .controlSize(.small)
+                    .disabled(!store.isICloudAvailable)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .frame(width: 470, height: 350)
+    }
+}
+
+// MARK: - App Delegate & Complete macOS Menu Bar
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var window: NSWindow!
+    var settingsWindow: NSWindow?
     let store = ArchiverStore()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMainMenu()
 
+        store.onOpenSettings = { [weak self] in
+            self?.openSettings()
+        }
+
         let contentView = ContentView(store: store)
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 860, height: 600),
+            contentRect: NSRect(x: 0, y: 0, width: 880, height: 610),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
+        window.delegate = self
+        window.title = "OUA"
+        window.subtitle = "Offload Unused Apps"
+        window.toolbarStyle = .unified
         window.center()
-        window.title = "OUA — Offload Unused Apps"
+        window.setFrameAutosaveName("main")
         window.contentView = NSHostingView(rootView: contentView)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -1453,33 +1938,155 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender === window && store.isBusy {
+            return confirmAbortBusyOperation()
+        }
+        return true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if store.isBusy {
+            return confirmAbortBusyOperation() ? .terminateNow : .terminateCancel
+        }
+        return .terminateNow
+    }
+
+    private func confirmAbortBusyOperation() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Operation in Progress"
+        alert.informativeText = "OUA is currently offloading or restoring apps. Quitting now may interrupt the operation."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Keep Running")
+        alert.addButton(withTitle: "Quit Anyway")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    @objc func openSettings() {
+        if let existing = settingsWindow {
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+        let sw = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 470, height: 350),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        sw.title = "OUA Settings"
+        sw.isReleasedWhenClosed = false
+        sw.center()
+        sw.contentView = NSHostingView(rootView: SettingsView(store: store))
+        self.settingsWindow = sw
+        sw.makeKeyAndOrderFront(nil)
+    }
+
+    @objc func showAboutPanel() {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationName: "OUA — Offload Unused Apps",
+            .applicationVersion: version,
+            .credits: NSAttributedString(
+                string: "Free & MIT Open Source for Apple Silicon (macOS 14+)\nhttps://github.com/fonsecajr/oua",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: 11),
+                    .foregroundColor: NSColor.secondaryLabelColor
+                ]
+            )
+        ])
+    }
+
+    @objc func menuAddApp() {
+        store.pickAppFromDisk()
+    }
+
+    @objc func menuReload() {
+        store.reload()
+    }
+
+    @objc func menuOffloadAll() {
+        store.runOffloadNow()
+    }
+
+    @objc func menuOffloadSelected() {
+        store.runOffloadSelected()
+    }
+
+    @objc func menuRestoreSelected() {
+        store.runRestoreSelected()
+    }
+
+    @objc func menuFocusSearch() {
+        // Trigger standard macOS toolbar search field focus
+        if let toolbar = window.toolbar {
+            for item in toolbar.items {
+                if let searchItem = item as? NSSearchToolbarItem {
+                    searchItem.beginSearchInteraction()
+                    return
+                }
+            }
+        }
+    }
+
     private func setupMainMenu() {
         let mainMenu = NSMenu()
 
+        // App Menu
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "About OUA", action: #selector(showAboutPanel), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide OUA", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Quit OUA", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
+        // Edit Menu
         let editMenuItem = NSMenuItem()
         let editMenu = NSMenu(title: "Edit")
         editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(.separator())
         editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Find…", action: #selector(menuFocusSearch), keyEquivalent: "f")
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
+        // Apps Menu (App-Specific Commands)
+        let appsMenuItem = NSMenuItem()
+        let appsMenu = NSMenu(title: "Apps")
+        appsMenu.addItem(withTitle: "Add App…", action: #selector(menuAddApp), keyEquivalent: "n")
+        appsMenu.addItem(withTitle: "Reload List", action: #selector(menuReload), keyEquivalent: "r")
+        appsMenu.addItem(.separator())
+        let offloadAll = appsMenu.addItem(withTitle: "Offload All Eligible…", action: #selector(menuOffloadAll), keyEquivalent: "O")
+        offloadAll.keyEquivalentModifierMask = [.command, .shift]
+        appsMenu.addItem(withTitle: "Offload Selected", action: #selector(menuOffloadSelected), keyEquivalent: "o")
+        appsMenu.addItem(withTitle: "Restore Selected", action: #selector(menuRestoreSelected), keyEquivalent: "d")
+        appsMenuItem.submenu = appsMenu
+        mainMenu.addItem(appsMenuItem)
+
+        // Window Menu
         let windowMenuItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
         windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         windowMenuItem.submenu = windowMenu
         mainMenu.addItem(windowMenuItem)
 
         NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
     }
 }
 
