@@ -253,6 +253,23 @@
       margin: 0 auto;
     }
 
+    /* Launch Story Video */
+    .video-wrap {
+      max-width: 780px;
+      margin: 0 auto 38px;
+      border-radius: 20px;
+      overflow: hidden;
+      background: #f3b58e;
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-lg);
+    }
+
+    .video-wrap video {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
     /* Sections */
     section { padding: 48px 0; }
 
@@ -418,6 +435,11 @@
     <section id="how-it-works">
       <h2>How it works</h2>
       <p class="section-sub">Reclaim gigabytes on your internal SSD without ever losing track of your installed apps.</p>
+      <div class="video-wrap">
+        <video controls playsinline preload="metadata" poster="/assets/oua-story-poster.jpg" aria-label="OUA 12-second story animation showing unused apps offloaded to iCloud Drive">
+          <source src="/assets/oua-story.mp4" type="video/mp4" />
+        </video>
+      </div>
       <div class="steps">
         <div class="card">
           <div class="step-num">1</div>
