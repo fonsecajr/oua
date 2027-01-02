@@ -6,6 +6,10 @@ Built for 256 GB MacBooks (and anyone tired of gigabyte-heavy apps sitting idle 
 
 Click the placeholder anytime — in Finder, Spotlight, or the Dock — and OUA downloads, restores (with Apple code signatures preserved via `ditto`), and launches the app automatically. Your preferences, logins, and app data stay untouched.
 
+<p align="center">
+  <img src="web/assets/oua-screenshot.png" alt="OUA — Offload Unused Apps for macOS" width="840" />
+</p>
+
 ---
 
 ## Features
@@ -34,7 +38,7 @@ Click the placeholder anytime — in Finder, Spotlight, or the Dock — and OUA 
    xattr -cr /Applications/OUA.app
    ```
 4. Launch **OUA** from `/Applications` (make sure **iCloud Drive** is enabled in *System Settings → Apple Account → iCloud*).
-5. *(Optional)* To offload apps directly from Finder, toggle **Finder Quick Action** ON in OUA's bottom bar, then right-click any app in `/Applications` → **Quick Actions → Customize…** (*System Settings → Extensions → Finder*) and check **Offload with OUA**.
+5. *(Optional)* To offload apps directly from Finder, toggle **Finder Quick Action** ON in **OUA Settings (`⌘,`)**, then right-click any app in `/Applications` → **Quick Actions → Customize…** (*System Settings → Extensions → Finder*) and check **Offload with OUA**.
 
 ---
 

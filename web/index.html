@@ -7,7 +7,7 @@
   <meta name="description" content="Bring iOS's Offload Unused Apps to your Mac, powered by iCloud Drive. Reclaim tens of gigabytes on 256 GB MacBooks with clickable placeholders." />
   <meta property="og:title" content="OUA — Offload Unused Apps for macOS" />
   <meta property="og:description" content="Archive heavy unused Mac apps to iCloud Drive, keep clickable placeholders in /Applications, and restore on demand with one click." />
-  <meta property="og:image" content="/assets/oua-icon.jpg" />
+  <meta property="og:image" content="/assets/oua-screenshot.png" />
   <link rel="icon" type="image/png" href="/assets/oua-icon.jpg" />
   <style>
     :root {
@@ -239,204 +239,18 @@
       cursor: pointer;
     }
 
-    /* macOS Window Preview */
-    .window-wrap {
-      margin: 44px auto 68px;
-      max-width: 860px;
-      background: #f5f5f7;
-      border-radius: 16px;
-      border: 1px solid rgba(0, 0, 0, 0.11);
-      box-shadow: var(--shadow-lg);
-      overflow: hidden;
-      text-align: left;
+    /* Real macOS Screenshot */
+    .screenshot-wrap {
+      margin: 28px auto 44px;
+      max-width: 920px;
+      text-align: center;
     }
 
-    .titlebar {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      position: relative;
-      height: 38px;
-      background: linear-gradient(180deg, #f9f9fb 0%, #efeff2 100%);
-      border-bottom: 1px solid rgba(0,0,0,0.08);
-      font-size: 13px;
-      font-weight: 600;
-      color: #3a3d45;
-    }
-
-    .traffic-lights {
-      position: absolute;
-      left: 14px;
-      display: flex;
-      gap: 8px;
-    }
-
-    .dot { width: 12px; height: 12px; border-radius: 50%; }
-    .dot.red { background: #ff5f57; }
-    .dot.yellow { background: #febc2e; }
-    .dot.green { background: #28c840; }
-
-    .win-header {
-      padding: 16px 20px 14px;
-      background: #f6f6f8;
-      border-bottom: 1px solid rgba(0,0,0,0.07);
-    }
-
-    .win-top {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 12px;
-      margin-bottom: 12px;
-    }
-
-    .win-brand {
-      display: flex;
-      align-items: baseline;
-      gap: 8px;
-    }
-
-    .win-brand strong {
-      font-family: "Avenir Next", -apple-system, sans-serif;
-      font-size: 24px;
-      font-weight: 800;
-      font-style: italic;
-    }
-
-    .win-brand span {
-      font-family: "Avenir Next", -apple-system, sans-serif;
-      font-size: 13px;
-      font-style: italic;
-      color: var(--muted);
-    }
-
-    .badges {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    .stat-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      font-weight: 600;
-      padding: 4px 10px;
-      border-radius: 999px;
-    }
-
-    .stat-pill.orange { background: rgba(230, 126, 34, 0.14); color: #b75d0f; }
-    .stat-pill.blue { background: rgba(0, 113, 227, 0.12); color: #005bb8; }
-    .stat-pill.green { background: rgba(24, 169, 87, 0.14); color: #117a3f; }
-
-    .win-controls {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-    }
-
-    .fake-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: var(--accent);
-      color: #fff;
-      font-size: 12.5px;
-      font-weight: 600;
-      padding: 6px 13px;
-      border-radius: 7px;
-    }
-
-    .seg-group {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    .seg {
-      display: inline-flex;
-      background: rgba(0,0,0,0.06);
-      padding: 2px;
-      border-radius: 7px;
-    }
-
-    .seg span {
-      padding: 3px 9px;
-      border-radius: 5px;
-      font-size: 11.5px;
-      font-weight: 600;
-      color: #444;
-    }
-
-    .seg span.active {
-      background: #fff;
-      color: var(--text);
-      box-shadow: 0 1px 3px rgba(0,0,0,0.12);
-    }
-
-    .win-list {
-      background: #fff;
-    }
-
-    .app-row {
-      display: grid;
-      grid-template-columns: 36px 1fr auto auto auto;
-      align-items: center;
-      gap: 14px;
-      padding: 12px 20px;
-      border-bottom: 1px solid rgba(0,0,0,0.05);
-      font-size: 14px;
-    }
-
-    .app-row:nth-child(even) { background: #fafbfd; }
-
-    .mini-icon {
-      width: 30px;
-      height: 30px;
-      border-radius: 8px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 15px;
-      font-weight: 700;
-      color: #fff;
-      position: relative;
-    }
-
-    .cloud-dot {
-      position: absolute;
-      right: -3px;
-      bottom: -3px;
-      width: 14px;
-      height: 14px;
-      border-radius: 50%;
-      background: var(--accent);
-      color: #fff;
-      font-size: 9px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      border: 1.5px solid #fff;
-    }
-
-    .row-name { font-weight: 600; display: flex; align-items: center; gap: 7px; }
-    .sys-tag { font-size: 10.5px; font-weight: 600; background: #eceef2; color: #5c6370; padding: 2px 6px; border-radius: 999px; }
-    .row-size { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-
-    .row-action {
-      font-size: 12px;
-      font-weight: 600;
-      padding: 4px 12px;
-      border-radius: 6px;
-      border: 1px solid rgba(0,0,0,0.12);
-      background: #fff;
-      color: var(--text);
+    .screenshot-img {
+      width: 100%;
+      height: auto;
+      display: block;
+      margin: 0 auto;
     }
 
     /* Sections */
@@ -543,8 +357,6 @@
     footer a:hover { text-decoration: underline; }
 
     @media (max-width: 640px) {
-      .app-row { grid-template-columns: 32px 1fr auto; }
-      .row-size, .row-action { display: none; }
       .nav-links a:not(.nav-cta) { display: none; }
     }
   </style>
@@ -592,75 +404,15 @@
       </div>
     </header>
 
-    <!-- Native macOS Window Preview -->
-    <div class="window-wrap" aria-label="OUA app interface preview">
-      <div class="titlebar">
-        <div class="traffic-lights">
-          <span class="dot red"></span>
-          <span class="dot yellow"></span>
-          <span class="dot green"></span>
-        </div>
-        OUA — Offload Unused Apps
-      </div>
-      <div class="win-header">
-        <div class="win-top">
-          <div class="win-brand">
-            <strong>OUA</strong>
-            <span>12.8 GB freed &bull; + 688 MB available</span>
-          </div>
-          <div class="badges">
-            <span class="stat-pill blue">Auto-Offload: After 7 days</span>
-          </div>
-        </div>
-        <div class="win-controls">
-          <span class="fake-btn">&#9729; Offload Now (1)</span>
-          <div class="seg-group">
-            <div class="seg">
-              <span class="active">All</span>
-              <span>Eligible</span>
-              <span>In iCloud</span>
-              <span>Keep on Mac</span>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="win-list">
-        <div class="app-row">
-          <div class="mini-icon" style="background: linear-gradient(135deg,#7c3aed,#a855f7);">iM<span class="cloud-dot">&darr;</span></div>
-          <div class="row-name">iMovie</div>
-          <div class="row-size">3.8 GB</div>
-          <span class="stat-pill blue">In iCloud</span>
-          <span class="row-action">Restore</span>
-        </div>
-        <div class="app-row">
-          <div class="mini-icon" style="background: linear-gradient(135deg,#10b981,#059669);">Af<span class="cloud-dot">&darr;</span></div>
-          <div class="row-name">Affinity</div>
-          <div class="row-size">3.5 GB</div>
-          <span class="stat-pill blue">In iCloud</span>
-          <span class="row-action">Restore</span>
-        </div>
-        <div class="app-row">
-          <div class="mini-icon" style="background: linear-gradient(135deg,#f97316,#ea580c);">GB<span class="cloud-dot">&darr;</span></div>
-          <div class="row-name">GarageBand</div>
-          <div class="row-size">1.1 GB</div>
-          <span class="stat-pill blue">In iCloud</span>
-          <span class="row-action">Restore</span>
-        </div>
-        <div class="app-row">
-          <div class="mini-icon" style="background: linear-gradient(135deg,#ef4444,#dc2626);">Xm</div>
-          <div class="row-name">Xmind</div>
-          <div class="row-size">688 MB</div>
-          <span class="stat-pill orange">Eligible</span>
-          <span class="row-action">Offload</span>
-        </div>
-        <div class="app-row">
-          <div class="mini-icon" style="background: linear-gradient(135deg,#0ea5e9,#2563eb);">S</div>
-          <div class="row-name">Safari <span class="sys-tag">System</span></div>
-          <div class="row-size">36 MB</div>
-          <span class="stat-pill green">System</span>
-          <span class="row-size" title="Always protected">&#128274;</span>
-        </div>
-      </div>
+    <!-- Real macOS App Screenshot -->
+    <div class="screenshot-wrap">
+      <img
+        class="screenshot-img"
+        src="/assets/oua-screenshot.png"
+        alt="OUA running on macOS showing 16.95 GB freed, offloaded apps with cloud badges, and native Dark Mode interface"
+        width="1984"
+        height="1612"
+      />
     </div>
 
     <section id="how-it-works">
