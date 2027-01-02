@@ -9,6 +9,9 @@ Click the placeholder anytime — in Finder, Spotlight, or the Dock — and OUA 
 <p align="center">
   <img src="web/assets/oua-screenshot.png" alt="OUA — Offload Unused Apps for macOS" width="840" />
 </p>
+<p align="center">
+  <a href="https://oua-macos.vercel.app/#how-it-works">▶ Watch the 12-second animated story</a>
+</p>
 
 ---
 
